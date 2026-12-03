@@ -1,0 +1,8 @@
+# Real installation bindings stay local by default. Git ignore does not affect
+# which JSON files macHomeKit loads with --dir.
+**/*.json
+**/*.json.new
+
+# Publish reviewed sources by adding explicit exceptions here, for example:
+# !webos/example-tv.json
+# !xiaomi/public/*.json
