@@ -1,0 +1,129 @@
+package devices
+
+import (
+	"context"
+	"testing"
+)
+
+func televisionFixture() (*testBackend, Definition) {
+	b := &testBackend{ready: true, inventory: Inventory{Entities: []Entity{{ID: "media_player.lg", State: "on", Attributes: map[string]any{"supported_features": float64(tvVolume | tvMute | tvOff | tvVolumeStep | tvSource), "volume_level": float64(.39), "is_volume_muted": false, "source": "PC", "source_list": []any{"PC", "YouTube"}}}}, Registry: Registry{Entities: []RegistryEntity{{ID: "lg-reg", EntityID: "media_player.lg", UniqueID: "lg-uuid", Platform: "webostv"}}}, Services: map[string][]string{"media_player": {"turn_off", "turn_on", "volume_set", "volume_mute", "volume_up", "volume_down", "select_source", "media_play_pause"}, "webostv": {"button"}}}}
+	d := Definition{SchemaVersion: 1, Devices: []DeviceDefinition{{ID: "lg", Name: "LG", Profile: "television.v1", Features: []string{"volume", "volume_set", "mute", "volume_step", "source", "remote"}, HomeKit: Publication{Mode: "accessory", Port: 51827}, Bindings: map[string]Binding{"media_player": {EntityRef: EntityRef{RegistryID: "lg-reg", UniqueID: "lg-uuid", Platform: "webostv"}}}, Inputs: []TelevisionInput{{ID: "hdmi3", Identifier: 3, Name: "PC", Source: "PC", Type: "hdmi"}, {ID: "youtube", Identifier: 5, Name: "YouTube", Source: "YouTube", Type: "app"}}}}}
+	return b, d
+}
+
+func TestTelevisionUsesObservedStateAndCurrentProviderFeatures(t *testing.T) {
+	b, d := televisionFixture()
+	r, set := activated(t, b, d)
+	read := func(id string) Value {
+		s, _ := set.Get("lg")
+		c, ok := s.Capability(id)
+		if !ok {
+			t.Fatal(id)
+		}
+		return c
+	}
+	if len(b.actions) != 0 || read("volume").Value != float64(39) || read("power").Value != true || read("power").Writable {
+		t.Fatal("invented state or construction side effect")
+	}
+	commands := []Command{{"volume", float64(40)}, {"mute", true}, {"source", "YouTube"}, {"remote_key", "back"}, {"volume_step", "down"}, {"remote_key", "play_pause"}}
+	for _, c := range commands {
+		if _, err := set.Execute(context.Background(), "lg", c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b.actions[0].Data["volume_level"] != float64(.4) || b.actions[1].Data["is_volume_muted"] != true || b.actions[2].Data["source"] != "YouTube" || b.actions[3].Domain != "webostv" || b.actions[3].Data["button"] != "BACK" || b.actions[4].Service != "volume_down" || b.actions[5].Service != "media_play_pause" {
+		t.Fatalf("incorrect HA routing: %+v", b.actions)
+	}
+	if read("volume").Value != float64(39) || read("source").Value != "PC" {
+		t.Fatal("acknowledgement became observation")
+	}
+	e := b.inventory.Entities[0]
+	e.Attributes["supported_features"] = float64(tvMute | tvOff | tvSource)
+	r.Update(e)
+	if read("volume").CanWrite {
+		t.Fatal("stale audio output feature used")
+	}
+	_, err := set.Execute(context.Background(), "lg", Command{"volume", float64(50)})
+	code(t, err, "source_unavailable")
+	e.Attributes["source_list"] = []any{"PC"}
+	r.Update(e)
+	_, err = set.Execute(context.Background(), "lg", Command{"source", "YouTube"})
+	code(t, err, "invalid_value")
+	_, err = set.Execute(context.Background(), "lg", Command{"power_on", true})
+	code(t, err, "unknown_capability")
+	e.State = "off"
+	r.Update(e)
+	if read("volume").Available || read("mute").Available || read("source").Available || read("remote_key").CanWrite {
+		t.Fatal("standby reported stale controls")
+	}
+	e.State = "unavailable"
+	r.Update(e)
+	if read("power").Available || read("power").Value != nil {
+		t.Fatal("offline fabricated off")
+	}
+}
+
+func TestTelevisionColdStartUnavailableDoesNotBreakOtherDevices(t *testing.T) {
+	b, d := televisionFixture()
+	b.inventory.Entities[0].State = "unavailable"
+	b.inventory.Entities[0].Attributes = map[string]any{}
+	_, set := activated(t, b, d)
+	s, _ := set.Get("lg")
+	for _, c := range s.Capabilities {
+		if c.CanWrite || c.Available {
+			t.Fatalf("offline TV usable: %+v", c)
+		}
+	}
+	d.Devices[0].HomeKit.Mode = "bridge"
+	d.Devices[0].HomeKit.Port = 0
+	if d.Validate() == nil {
+		t.Fatal("TV allowed behind a bridge")
+	}
+	d.Devices[0].HomeKit = Publication{Mode: "accessory", Port: 51826}
+	if d.Validate() == nil {
+		t.Fatal("colliding HAP port accepted")
+	}
+}
+
+func TestRegisteredTelevisionWithoutStateRemainsUnavailable(t *testing.T) {
+	b, d := televisionFixture()
+	b.inventory.Entities = nil
+	r, set := activated(t, b, d)
+	s, _ := set.Get("lg")
+	for _, c := range s.Capabilities {
+		if c.Available || c.CanWrite || c.Value != nil {
+			t.Fatalf("missing HA state fabricated data: %+v", c)
+		}
+	}
+	_, err := set.Execute(context.Background(), "lg", Command{"source", "PC"})
+	code(t, err, "source_unavailable")
+	r.Update(Entity{ID: "media_player.lg", State: "on", Attributes: map[string]any{"source": "PC", "source_list": []any{"PC", "YouTube"}, "supported_features": float64(tvSource | tvOff)}})
+	s, _ = set.Get("lg")
+	v, _ := s.Capability("source")
+	if !v.Available || v.Value != "PC" || !v.CanWrite {
+		t.Fatal("first real observation was not used")
+	}
+	b.inventory.Registry.Entities = nil
+	if _, err = r.Prepare(context.Background(), d); err == nil {
+		t.Fatal("missing authoritative identity accepted")
+	}
+}
+
+func TestTelevisionInputAllowlistDoesNotExposeOtherHAForegroundSources(t *testing.T) {
+	b, d := televisionFixture()
+	d.Devices[0].Inputs = d.Devices[0].Inputs[:1]
+	r, set := activated(t, b, d)
+	_, err := set.Execute(context.Background(), "lg", Command{"source", "YouTube"})
+	code(t, err, "invalid_value")
+	if len(b.actions) != 0 {
+		t.Fatal("an unpublished source command reached HA")
+	}
+	e := b.inventory.Entities[0]
+	e.Attributes["source"] = "YouTube"
+	r.Update(e)
+	s, _ := set.Get("lg")
+	v, _ := s.Capability("source")
+	if !v.Available || !v.CanWrite || v.Value != "YouTube" || len(v.Options) != 1 || v.Options[0] != "PC" {
+		t.Fatal("unpublished foreground app broke HDMI selection or became a command option")
+	}
+}

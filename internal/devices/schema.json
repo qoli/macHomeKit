@@ -1,0 +1,514 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "macHomeKit Device definition v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "devices"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/device"
+      }
+    }
+  },
+  "$defs": {
+    "reference": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "registry_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unique_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "entity_id"
+          ]
+        },
+        {
+          "required": [
+            "registry_id"
+          ]
+        }
+      ]
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "registry_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unique_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "minLength": 1
+        },
+        "read": {
+          "$ref": "#/$defs/reference"
+        },
+        "attribute": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unit": {
+          "enum": [
+            "°C",
+            "°F",
+            "%"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "entity_id"
+          ]
+        },
+        {
+          "required": [
+            "registry_id"
+          ]
+        }
+      ]
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "profile",
+        "homekit",
+        "bindings"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile": {
+          "enum": [
+            "fan.v1",
+            "climate.v1",
+            "switch.v1",
+            "accessory.v1",
+            "television.v1"
+          ]
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "homekit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode"
+          ],
+          "properties": {
+            "mode": {
+              "enum": [
+                "bridge",
+                "none",
+                "accessory"
+              ]
+            },
+            "legacy_entity_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        },
+        "bindings": {
+          "type": "object"
+        },
+        "services": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/service"
+          }
+        },
+        "unmapped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/unmapped"
+          }
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tv_input"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "fan.v1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "bindings": {
+                "required": [
+                  "fan"
+                ],
+                "properties": {
+                  "fan": {
+                    "$ref": "#/$defs/binding"
+                  },
+                  "temperature": {
+                    "$ref": "#/$defs/binding"
+                  },
+                  "humidity": {
+                    "$ref": "#/$defs/binding"
+                  },
+                  "controls_locked": {
+                    "$ref": "#/$defs/binding"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "features": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "speed",
+                    "oscillation"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "climate.v1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "bindings": {
+                "required": [
+                  "climate"
+                ],
+                "properties": {
+                  "climate": {
+                    "$ref": "#/$defs/binding"
+                  },
+                  "temperature": {
+                    "$ref": "#/$defs/binding"
+                  },
+                  "humidity": {
+                    "$ref": "#/$defs/binding"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "features": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "switch.v1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "bindings": {
+                "required": [
+                  "switch"
+                ],
+                "properties": {
+                  "switch": {
+                    "$ref": "#/$defs/binding"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "features": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "accessory.v1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "bindings": {
+                "type": "object",
+                "maxProperties": 0
+              },
+              "services": {
+                "type": "array",
+                "minItems": 1
+              },
+              "features": {
+                "type": "array",
+                "maxItems": 0
+              }
+            },
+            "required": [
+              "services"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "television.v1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "bindings": {
+                "type": "object",
+                "required": [
+                  "media_player"
+                ],
+                "properties": {
+                  "media_player": {
+                    "$ref": "#/$defs/binding"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "features": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "volume",
+                    "mute",
+                    "volume_step",
+                    "source",
+                    "remote",
+                    "wake",
+                    "volume_set"
+                  ]
+                }
+              },
+              "homekit": {
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "accessory",
+                      "none"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "unmapped": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "registry_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unique_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "entity_id"
+          ]
+        },
+        {
+          "required": [
+            "registry_id"
+          ]
+        }
+      ],
+      "required": [
+        "name",
+        "reason"
+      ]
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "type",
+        "bindings"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "enum": [
+            "switch",
+            "outlet",
+            "light",
+            "temperature",
+            "humidity",
+            "battery",
+            "motion",
+            "button",
+            "select",
+            "stateless_switch",
+            "select_action"
+          ]
+        },
+        "features": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "brightness",
+              "color",
+              "color_temperature"
+            ]
+          }
+        },
+        "bindings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/binding"
+          }
+        },
+        "low_battery_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "tv_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "identifier",
+        "name",
+        "source",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "identifier": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "enum": [
+            "hdmi",
+            "app",
+            "tv"
+          ]
+        }
+      }
+    }
+  }
+}
