@@ -113,3 +113,9 @@ zsh scripts/package.sh
 Tests cover source assembly, stable identities, per-capability failures,
 non-optimistic commands, HAP publication, configuration lifecycle and worker
 logging. Physical Apple Home acceptance is separate from automated checks.
+
+## License
+
+Original macHomeKit code is licensed under the [MIT License](LICENSE).
+Third-party dependencies retain their own licenses and restrictions, including
+the Xiaomi Home integration described above.
