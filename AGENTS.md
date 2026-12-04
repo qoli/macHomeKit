@@ -33,6 +33,23 @@ records. Keep that information private.
   physical acceptance records out of Git. Store local investigations in `Private/`.
   Do not replace the runtime's private HA, HomeKit or independent-accessory stores.
 
+## Minimal HomeKit exposure
+
+By default, expose only the native services and capabilities needed for a
+device's primary everyday use. Additional features require an explicit user
+request; honor applicable requests already made in the conversation.
+
+- Treat provider inventories as capability evidence, not a list to publish in
+  full. Prefer a single native control for each purpose, such as outlet power,
+  a light's main controls, or native fan/climate controls.
+- Omit maintenance/reset actions, internal diagnostic measurements, indicator
+  settings, countdowns, duplicate toggles and option-per-switch expansions unless
+  the user explicitly requests them. Do not expose a feature merely because an
+  integration supplies it or HomeKit can represent it.
+- Keep omitted source identities and reasons in `unmapped`. Preserve reviewed
+  exclusions during inventory refreshes and organization; do not automatically
+  add them back. Keep existing identities and pairing allocations intact.
+
 ## Device work
 
 An instruction to add a device includes investigation, integration authorization,
