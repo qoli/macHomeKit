@@ -137,6 +137,35 @@ func (p *Publisher) Stop() error {
 	return errors.Join(errs...)
 }
 
+// Refresh is an explicit operator request to invalidate controller database
+// caches. It neither repairs identities nor changes any physical device state.
+func (p *Publisher) Refresh(set *devices.Set) error {
+	if err := p.Stop(); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	err := p.bridge.advanceConfiguration()
+	if err == nil {
+		for _, def := range set.Definition().Devices {
+			if def.HomeKit.Mode != "accessory" {
+				continue
+			}
+			b := p.accessories[def.ID]
+			if b != nil {
+				err = b.advanceConfiguration()
+			}
+			if err != nil {
+				break
+			}
+		}
+	}
+	p.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return p.Start(set)
+}
+
 func (p *Publisher) Status() map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()

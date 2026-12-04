@@ -26,7 +26,7 @@ func Parse(data []byte) (Definition, error) {
 }
 
 func (d Definition) Validate() error {
-	if d.SchemaVersion != Version {
+	if d.SchemaVersion != SchemaVersion {
 		return failure("invalid_definition", "unsupported schema_version %d", d.SchemaVersion)
 	}
 	if d.Devices == nil {
@@ -68,10 +68,19 @@ func (d Definition) Validate() error {
 			}
 			features[feature] = true
 		}
+		if dev.Source != nil {
+			if err := validatePythonDefinition(dev); err != nil {
+				return failure("invalid_definition", "%s: %v", dev.ID, err)
+			}
+			continue
+		}
 		if _, ok := dev.Bindings[primary]; primary != "" && !ok {
 			return failure("invalid_definition", "%s: binding %q is required", dev.ID, primary)
 		}
 		for role, binding := range dev.Bindings {
+			if binding.Capability != "" {
+				return failure("invalid_definition", "%s: capability bindings require a Python source", dev.ID)
+			}
 			if !roles[role] {
 				return failure("invalid_definition", "%s: unknown binding role %q", dev.ID, role)
 			}

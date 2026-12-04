@@ -16,9 +16,12 @@ import (
 	"macHomeKit/internal/devices"
 )
 
-type deviceBackend struct{ calls []devices.Action }
+type deviceBackend struct {
+	calls    []devices.Action
+	notReady bool
+}
 
-func (b *deviceBackend) Ready() bool { return true }
+func (b *deviceBackend) Ready() bool { return !b.notReady }
 func (b *deviceBackend) Inventory(context.Context) (devices.Inventory, error) {
 	return devices.Inventory{Entities: []devices.Entity{{ID: "switch.source", State: "off"}}, Services: map[string][]string{"switch": {"turn_on", "turn_off"}}}, nil
 }
@@ -96,6 +99,87 @@ func TestDeviceHTTPControlsOnlyCapabilitiesAndKeepsObservations(t *testing.T) {
 	}
 	if len(backend.calls) != 1 {
 		t.Fatal("invalid command reached HA")
+	}
+}
+
+func TestHARestartRefreshesObservationsWithoutRestartingPublisher(t *testing.T) {
+	c, b, p, _ := controllerFixture(t)
+	c.runtime.Suspend()
+	b.notReady = true
+	snapshot, err := c.runtime.Get("desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ := snapshot.Capability("power")
+	if value.Available {
+		t.Fatal("HA stop retained observation")
+	}
+	b.notReady = false
+	c.initialize(context.Background())
+	if c.lastError != "" || p.starts != 1 || !p.running {
+		t.Fatal("HA restart rebuilt publisher", p.starts, c.lastError)
+	}
+	snapshot, _ = c.runtime.Get("desk")
+	value, _ = snapshot.Capability("power")
+	if !value.Available || value.Value != false {
+		t.Fatal("fresh HA inventory was not activated")
+	}
+}
+
+func TestBootstrapPublishesApprovedContractBeforeHAReady(t *testing.T) {
+	c, b, _, _ := controllerFixture(t)
+	b.notReady = true
+	p := &testPublisher{}
+	restarted, err := newDeviceController(filepath.Dir(c.path), devices.New(b), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = restarted.bootstrap(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p.starts != 1 || !p.running {
+		t.Fatal("publication waited for HA readiness")
+	}
+	snapshot, err := restarted.runtime.Get("desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ := snapshot.Capability("power")
+	if value.Available || value.Value != nil || value.CanWrite {
+		t.Fatal("bootstrap fabricated HA observations")
+	}
+	b.notReady = false
+	restarted.initialize(context.Background())
+	if restarted.lastError != "" || p.starts != 1 {
+		t.Fatal("HA readiness restarted publisher", restarted.lastError)
+	}
+}
+
+func TestUnchangedApplyRefreshesSuspendedSourceWithoutPublicationRestart(t *testing.T) {
+	c, _, p, _ := controllerFixture(t)
+	c.runtime.Suspend()
+	before, err := os.Stat(c.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := c.apply(context.Background(), c.definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.(map[string]any)["changed"] != false || p.starts != 1 {
+		t.Fatal("unchanged refresh restarted publication")
+	}
+	after, err := os.Stat(c.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("unchanged refresh rewrote definition")
+	}
+	snapshot, _ := c.runtime.Get("desk")
+	value, _ := snapshot.Capability("power")
+	if !value.Available {
+		t.Fatal("explicit no-change apply did not resume fresh observations")
 	}
 }
 func TestValidationAndFailedApplyPreserveDefinition(t *testing.T) {

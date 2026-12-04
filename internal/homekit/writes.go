@@ -2,6 +2,7 @@ package homekit
 
 import (
 	"encoding/json"
+	"log"
 	"math"
 	"net/http"
 
@@ -11,8 +12,8 @@ import (
 )
 
 // hap v0.0.35 updates its cache and broadcasts a requested value immediately
-// after a successful write. Device commands acknowledge acceptance; only HA
-// observations may change these characteristics. Override PUT through HAP's
+// after a successful write. Device commands acknowledge acceptance; only
+// source observations may change these characteristics. Override PUT through HAP's
 // router extension, retaining its authorization, subscriptions and local
 // characteristics (Identify/display units). No profile uses timed writes.
 func installObservedWrites(server *hap.Server, accessories []*accessory.A, bindings []bound) {
@@ -85,8 +86,11 @@ func observedWriteHandler(authorized func(*http.Request) bool, chars map[[2]uint
 						c.SetEvent(r.RemoteAddr, *item.Events)
 					}
 				}
-				if code == 0 && (item.Response != nil && *item.Response || c.IsWriteResponse()) {
+				if code == 0 && (item.Response != nil && *item.Response || item.Value != nil && c.IsWriteResponse()) {
 					entry["value"], code = c.ValueRequest(r)
+					if c.IsWriteResponse() {
+						log.Printf("HomeKit source write response aid=%d iid=%d value=%v status=%d client=%s", item.AID, item.IID, entry["value"], code, r.RemoteAddr)
+					}
 				}
 			}
 			if code != 0 || entry["value"] != nil {
@@ -105,7 +109,7 @@ func observedWriteHandler(authorized func(*http.Request) bool, chars map[[2]uint
 
 func hapInput(c *characteristic.C, value any) (any, bool) {
 	switch c.Format {
-	case characteristic.FormatUInt8, characteristic.FormatUInt16, characteristic.FormatUInt32, characteristic.FormatUInt64, characteristic.FormatInt32:
+	case characteristic.FormatUInt8, characteristic.FormatUInt16, characteristic.FormatUInt32, characteristic.FormatUInt64, characteristic.FormatInt32, formatSignedInt:
 		n, ok := value.(float64)
 		if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
 			return nil, false

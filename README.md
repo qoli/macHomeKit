@@ -1,8 +1,8 @@
 # macHomeKit
 
-A native Go host for Home Assistant integrations on Intel macOS Monterey.
-Go manages a private Python/HA Core process and projects logical Devices into
-Apple Home. Web controls and HomeKit share the same typed Device Protocol,
+A native Go host for Home Assistant integrations and independent Python device
+adapters on Intel macOS Monterey. Go manages private Python processes and
+projects logical Devices into Apple Home. Web controls and HomeKit share the same typed Device Protocol,
 observed state, availability and commands. No HAOS, Docker or virtual machine is
 required.
 
@@ -11,6 +11,10 @@ and composed `accessory.v1` services for lights, outlets, sensors and buttons.
 The worker loads Xiaomi Home and LG webOS with their required dependencies and
 scoped discovery. This does not implement Supervisor/add-ons or general HACS
 compatibility.
+
+Coding agents can add device SDKs and scripts through the
+[Python adapter workflow](docs/python-adapters.md). Each adapter revision has
+its own venv and each device has its own worker; HA retains its existing runtime.
 
 ## Device sources
 
@@ -78,6 +82,9 @@ The App owns `~/Library/Application Support/macHomeKit/`:
 
 - `devices.json`: generated active deployment snapshot.
 - `runtime/`, `venv/`: private Python and HA packages.
+- `python-adapters/`: installed script/SDK revisions and isolated dependencies.
+- `adapter-config/`, `adapter-logs/`: private script configuration and diagnostics.
+- `device-contracts/`: approved resolution metadata, without live readings.
 - `ha/`: integration configuration, registries and credentials.
 - `bridge.json`, `homekit/`: persistent bridge identity and pairings.
 - `homekit-accessories/<sha256(device-id)>/`: independent TV identity and pairings.
@@ -88,6 +95,8 @@ Keep directories/files 0700/0600. Preserve HA authorization, AIDs/IIDs, serials,
 PINs, keypairs and removed allocations across updates. Televisions use accessory
 mode with independent stores and explicit ports; ordinary devices use the bridge.
 No validation, startup or command acknowledgement fabricates an observation.
+Explicitly user-approved device inferences are marked `inferred` and shown as
+such in Web controls; they remain separate from fresh physical observations.
 
 Web administration listens on `0.0.0.0:18124`; private HA HTTP stays on
 `127.0.0.1:18123`. Port 8123 proxies only Xiaomi OAuth webhooks. Host/origin checks,
@@ -107,6 +116,8 @@ go test -race ./internal/... ./cmd/macHomeKit
 go vet ./...
 python3.14 -m unittest discover -s internal/runtime -p '*_test.py'
 python3 -m unittest discover -s tools -p '*_test.py'
+python3.14 -m unittest discover -s internal/adapters -p '*_test.py'
+python3.14 -m unittest discover -s adapters/pc-power -p '*_test.py'
 zsh scripts/package.sh
 ```
 

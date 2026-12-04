@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/brutella/dnssd"
+	"macHomeKit/internal/adapters"
 	"macHomeKit/internal/devices"
 	"macHomeKit/internal/homekit"
 	runtime "macHomeKit/internal/runtime"
@@ -34,6 +35,8 @@ func Serve(ctx context.Context, dir string) error {
 	}
 	backend := &devices.HA{Client: m, IsReady: func() bool { return m.Status().Event == "ready" }}
 	deviceRuntime := devices.New(backend)
+	pythonAdapters := adapters.NewManager(dir)
+	deviceRuntime.RegisterSource("python", &devices.PythonSource{Backend: pythonAdapters})
 	b.OnChange = deviceRuntime.Changed
 	controller, err := newDeviceController(dir, deviceRuntime, b)
 	if err != nil {
@@ -69,7 +72,12 @@ func Serve(ctx context.Context, dir string) error {
 		w.Write(index)
 	})
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, map[string]any{"runtime": m.Status(), "homekit": b.Status(), "configuration": controller.status()}, nil)
+		respond(w, map[string]any{"runtime": m.Status(), "adapters": pythonAdapters.Status(), "homekit": b.Status(), "configuration": controller.status()}, nil)
+	})
+	mux.HandleFunc("GET /api/v1/adapters", func(w http.ResponseWriter, r *http.Request) { deviceResponse(w, pythonAdapters.Status(), nil) })
+	mux.HandleFunc("POST /api/v1/adapters/{id}/restart", func(w http.ResponseWriter, r *http.Request) {
+		err := pythonAdapters.Restart(r.Context(), r.PathValue("id"))
+		deviceResponse(w, pythonAdapters.Status(), err)
 	})
 	for _, method := range []string{"entities", "entries"} {
 		mux.HandleFunc("GET /api/"+method, func(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +125,16 @@ func Serve(ctx context.Context, dir string) error {
 		respond(w, b.Status(), err)
 	})
 	mux.HandleFunc("POST /api/homekit/stop", func(w http.ResponseWriter, r *http.Request) { respond(w, nil, controller.stop()) })
+	mux.HandleFunc("POST /api/homekit/refresh", func(w http.ResponseWriter, r *http.Request) {
+		controller.mu.Lock()
+		defer controller.mu.Unlock()
+		set, err := deviceRuntime.Current()
+		if err == nil {
+			err = b.Refresh(set)
+		}
+		controller.record(err)
+		respond(w, b.Status(), err)
+	})
 	mux.HandleFunc("GET /api/log", func(w http.ResponseWriter, r *http.Request) {
 		data, e := os.ReadFile(filepath.Join(dir, "runtime.log"))
 		if e != nil {
@@ -138,11 +156,11 @@ func Serve(ctx context.Context, dir string) error {
 	errorsCh := make(chan error, 3)
 	go func() { errorsCh <- ui.ListenAndServe() }()
 	go func() { errorsCh <- callback.ListenAndServe() }()
-	if err = m.Start(); err != nil {
-		return err
-	}
 	defer func() {
 		cancel()
+		if err := pythonAdapters.Close(context.Background()); err != nil {
+			log.Printf("Python adapters stop: %v", err)
+		}
 		controller.mu.Lock()
 		if b.Status()["running"] == true {
 			b.Stop()
@@ -152,6 +170,12 @@ func Serve(ctx context.Context, dir string) error {
 			m.Stop()
 		}
 	}()
+	if err = controller.bootstrap(ctx); err != nil {
+		return err
+	}
+	if err = m.Start(); err != nil {
+		log.Printf("HA start failed; independent sources retain their own status: %v", err)
+	}
 	responder, err := dnssd.NewResponder()
 	if err != nil {
 		return err

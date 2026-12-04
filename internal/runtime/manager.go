@@ -52,9 +52,14 @@ func NewManager(dir string) *Manager {
 	return &Manager{Dir: dir, pending: make(map[uint64]chan Message), status: Message{Event: "stopped"}}
 }
 func (m *Manager) Status() Message { m.mu.Lock(); defer m.mu.Unlock(); return m.status }
-func (m *Manager) Start() error {
+func (m *Manager) Start() (result error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer func() {
+		if result != nil && m.cmd == nil {
+			m.status = Message{Event: "fatal", Error: result.Error()}
+		}
+		m.mu.Unlock()
+	}()
 	if m.cmd != nil {
 		return errors.New("runtime already running")
 	}

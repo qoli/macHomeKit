@@ -60,7 +60,7 @@ func Setup(ctx context.Context, dir string, out io.Writer) error {
 	}
 	definitionPath := filepath.Join(dir, "devices.json")
 	if _, err := os.Stat(definitionPath); os.IsNotExist(err) {
-		if err = devices.WriteDefinition(definitionPath, devices.Definition{SchemaVersion: devices.Version, Devices: []devices.DeviceDefinition{}}); err != nil {
+		if err = devices.WriteDefinition(definitionPath, devices.Definition{SchemaVersion: devices.SchemaVersion, Devices: []devices.DeviceDefinition{}}); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -132,6 +132,9 @@ func nativeEnv() []string {
 	r := NativeBuildDir()
 	return append(os.Environ(), "PATH="+filepath.Join(r, "rust", "bin")+":"+os.Getenv("PATH"), "OPENSSL_DIR="+filepath.Join(r, "openssl"), "OPENSSL_STATIC=1", "MACOSX_DEPLOYMENT_TARGET=12.0", "CARGO_HOME="+filepath.Join(r, "cargo-cache"))
 }
+
+// NativeEnv is shared with the independent Python adapter installer.
+func NativeEnv() []string { return nativeEnv() }
 
 func installXiaomi(ctx context.Context, dir string, out io.Writer) error {
 	archive := filepath.Join(dir, "xiaomi-v0.5.0.tar.gz")

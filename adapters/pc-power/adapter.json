@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "id": "pc-power",
+  "entrypoint": "adapter.py",
+  "requirements": "requirements.lock",
+  "files": ["adapter.py", "requirements.lock"]
+}

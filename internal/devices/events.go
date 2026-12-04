@@ -62,15 +62,17 @@ func (s *Set) SubscribeEvents() (<-chan DeviceEvent, func()) {
 	r.mu.Unlock()
 	return q.out, func() { r.mu.Lock(); delete(r.eventListeners, q); r.mu.Unlock(); q.close() }
 }
-func (r *Runtime) emitEntityEvent(entity, previous Entity) {
-	if entity.State == previous.State || !online(entity) || entity.Attributes["event_type"] == nil {
-		return
-	}
+func (r *Runtime) emitEvent(event DeviceEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for q, set := range r.eventListeners {
 		for _, d := range set.devices {
-			for _, c := range d.capabilities {
-				if c.eventValue != nil && c.readID == entity.ID && c.eventType == entity.Attributes["event_type"] {
-					q.push(DeviceEvent{DeviceID: d.definition.ID, Capability: c.spec.ID, Value: *c.eventValue, Timestamp: entity.State})
+			if d.definition.ID != event.DeviceID {
+				continue
+			}
+			for _, c := range d.device.Contract().Capabilities {
+				if c.Kind == "event" && c.ID == event.Capability {
+					q.push(event)
 				}
 			}
 		}

@@ -41,7 +41,7 @@ func validateServices(d DeviceDefinition) error {
 			for _, v := range roles {
 				valid = valid || v == role
 			}
-			if !valid || b.EntityID == "" && b.RegistryID == "" || b.Read != nil {
+			if !valid || b.EntityID == "" && b.RegistryID == "" || b.Read != nil || b.Capability != "" {
 				return fmt.Errorf("%s: invalid binding %s", s.ID, role)
 			}
 			if b.Attribute != "" {
@@ -72,7 +72,7 @@ func validateServices(d DeviceDefinition) error {
 	return nil
 }
 
-func compileServices(d compiledDevice, inv Inventory) (compiledDevice, error) {
+func compileServices(d haDevice, inv Inventory) (haDevice, error) {
 	for _, s := range d.definition.Services {
 		desc := ServiceDescriptor{ID: s.ID, Name: s.Name, Type: s.Type, Capabilities: map[string]string{}}
 		sources := map[string]source{}
@@ -98,7 +98,7 @@ func compileServices(d compiledDevice, inv Inventory) (compiledDevice, error) {
 			if writer != nil {
 				writeID = id
 			}
-			d.capabilities = append(d.capabilities, capabilityBinding{spec: spec, readID: id, writeID: writeID, read: reader, write: writer})
+			d.capabilities = append(d.capabilities, haCapability{spec: spec, readID: id, writeID: writeID, read: reader, write: writer})
 			desc.Capabilities[role] = spec.ID
 			return nil
 		}
@@ -123,7 +123,7 @@ func compileServices(d compiledDevice, inv Inventory) (compiledDevice, error) {
 					return d, fmt.Errorf("%s: outlet in_use requires a watt sensor", s.ID)
 				}
 				spec := Capability{ID: s.ID + ".in_use", Label: s.Name + " · 負載使用中", Kind: "boolean"}
-				d.capabilities = append(d.capabilities, capabilityBinding{spec: spec, readID: meter.entity.ID, read: func(e Entity) (any, error) {
+				d.capabilities = append(d.capabilities, haCapability{spec: spec, readID: meter.entity.ID, read: func(e Entity) (any, error) {
 					n, err := numeric(e.State)
 					if err != nil {
 						return nil, err
@@ -315,7 +315,7 @@ func compileServices(d compiledDevice, inv Inventory) (compiledDevice, error) {
 				}
 				value := map[string]int{"single": 0, "double": 1, "long": 2}[role]
 				spec := Capability{ID: s.ID + "." + role, Label: s.Name + " · " + role, Kind: "event"}
-				d.capabilities = append(d.capabilities, capabilityBinding{spec: spec, readID: source.entity.ID, eventValue: &value, eventType: eventTypes[0], read: func(e Entity) (any, error) {
+				d.capabilities = append(d.capabilities, haCapability{spec: spec, readID: source.entity.ID, eventValue: &value, eventType: eventTypes[0], read: func(e Entity) (any, error) {
 					if e.Attributes["event_type"] != eventTypes[0] {
 						return nil, fmt.Errorf("button has no matching observed event")
 					}

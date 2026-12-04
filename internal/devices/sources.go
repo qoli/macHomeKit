@@ -16,7 +16,7 @@ import (
 // Git ignore rules affect publication of sources, never which devices are loaded.
 // Only logical IDs determine identity; paths are organizational metadata.
 func ReadDirectory(dir string) (Definition, error) {
-	d := Definition{SchemaVersion: Version, Devices: []DeviceDefinition{}}
+	d := Definition{SchemaVersion: SchemaVersion, Devices: []DeviceDefinition{}}
 	info, err := os.Stat(dir)
 	if err != nil {
 		return d, fmt.Errorf("read device sources %s: %w", dir, err)
@@ -48,7 +48,7 @@ func ReadDirectory(dir string) (Definition, error) {
 		if previous, exists := origins[device.ID]; exists {
 			return failure("invalid_definition", "%s: duplicate device ID %q (also in %s)", path, device.ID, previous)
 		}
-		if err = (Definition{SchemaVersion: Version, Devices: []DeviceDefinition{device}}).Validate(); err != nil {
+		if err = (Definition{SchemaVersion: SchemaVersion, Devices: []DeviceDefinition{device}}).Validate(); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		origins[device.ID] = path

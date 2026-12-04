@@ -6,6 +6,7 @@ Maintain one JSON object per physical device, grouped by provider:
 devices/
   xiaomi/<logical-device-id>.json
   webos/<logical-device-id>.json
+  python/<logical-device-id>.json
 ```
 
 Each file contains the existing `DeviceDefinition` fields: `id`, `name`,
@@ -13,6 +14,11 @@ Each file contains the existing `DeviceDefinition` fields: `id`, `name`,
 and `unmapped`. It has no outer `devices` array or `schema_version`; the assembler
 adds the collection envelope. Keep every existing device, service, registry and
 input identity when splitting an installation's definition.
+
+Python sources additionally pin an installed `source` (adapter, revision,
+device_key, config_ref), and bind typed `capability` references. HA definitions
+retain their existing format. See [Python adapters](../docs/python-adapters.md)
+for authoring, dependency installation and the supported profile/service bindings.
 
 The directory is a complete desired collection. The CLI reads all `*.json`
 recursively, including files ignored by Git, and sorts devices by logical ID.

@@ -13,12 +13,20 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: macHomeKit setup|serve [--data PATH]; macHomeKit devices <command>")
+		fmt.Fprintln(os.Stderr, "usage: macHomeKit setup|serve [--data PATH]; macHomeKit devices|adapters <command>")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var err error
+	if os.Args[1] == "adapters" {
+		err = adapterCommand(ctx, os.Args[2:], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if os.Args[1] == "devices" {
 		err = deviceCommand(ctx, os.Args[2:], os.Stdout)
 		if err != nil {

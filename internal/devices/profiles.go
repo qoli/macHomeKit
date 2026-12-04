@@ -49,11 +49,11 @@ func resolve(ref EntityRef, inv Inventory) (source, error) {
 	return source{}, fmt.Errorf("source entity %q has no HA state", id)
 }
 
-func compile(def DeviceDefinition, inv Inventory) (compiledDevice, error) {
+func compile(def DeviceDefinition, inv Inventory) (haDevice, error) {
 	if def.Profile == "television.v1" {
 		return compileTelevision(def, inv)
 	}
-	device := compiledDevice{definition: def}
+	device := haDevice{definition: def}
 	primary, _, _ := profileRoles(def.Profile)
 	if primary == "" {
 		return compileServices(device, inv)
@@ -90,7 +90,7 @@ func compile(def DeviceDefinition, inv Inventory) (compiledDevice, error) {
 				}
 			}
 		}
-		device.capabilities = append(device.capabilities, capabilityBinding{spec: spec, readID: readID, writeID: writeID, read: read, write: write})
+		device.capabilities = append(device.capabilities, haCapability{spec: spec, readID: readID, writeID: writeID, read: read, write: write})
 		return nil
 	}
 	addPower := func() error {

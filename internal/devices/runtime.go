@@ -1,94 +1,189 @@
 package devices
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"math"
-	"strconv"
-	"strings"
+	"os"
+	"path/filepath"
+	"sort"
 	"sync"
-	"time"
 )
 
-type capabilityBinding struct {
-	spec            Capability
-	readID, writeID string
-	read            func(Entity) (any, error)
-	write           func(Entity, any) (Action, error)
-	canWrite        func(Entity) bool
-	eventValue      *int
-	eventType       string
+// Contract is approved configuration, not a cache of physical device readings.
+type Contract struct {
+	Capabilities []Capability        `json:"capabilities"`
+	Services     []ServiceDescriptor `json:"services,omitempty"`
+	Manufacturer string              `json:"manufacturer,omitempty"`
+	Model        string              `json:"model,omitempty"`
 }
 
-type compiledDevice struct {
-	definition   DeviceDefinition
-	capabilities []capabilityBinding
-	services     []ServiceDescriptor
+type ResolvedDevice interface {
+	Contract() Contract
+	Values() []Value
+	Execute(context.Context, Command) error
 }
 
-// Runtime owns the observed state and the active device definition. The same
-// Set is consumed by both controllers; neither controller interprets HA fields.
+type Resolution struct {
+	Devices map[string]ResolvedDevice
+	Plan    json.RawMessage
+}
+
+type Observer struct {
+	Changed func()
+	Event   func(DeviceEvent)
+}
+
+// Prepare and Restore never issue device commands. Only Start starts workers.
+type Source interface {
+	Bind(Observer)
+	Prepare(context.Context, []DeviceDefinition) (Resolution, error)
+	Restore([]DeviceDefinition, json.RawMessage) (Resolution, error)
+	Commit(Resolution)
+	Start(context.Context, []DeviceDefinition) error
+}
+
+type resolvedDevice struct {
+	definition DeviceDefinition
+	device     ResolvedDevice
+}
+
 type Runtime struct {
 	mu             sync.RWMutex
-	backend        Backend
-	entities       map[string]Entity
+	sources        map[string]Source
+	ha             *haSource
 	active         *Set
-	suspended      bool
 	listeners      map[chan struct{}]struct{}
 	eventListeners map[*eventQueue]*Set
 }
 
 type Set struct {
-	runtime    *Runtime
-	definition Definition
-	revision   string
-	devices    []compiledDevice
+	runtime     *Runtime
+	definition  Definition
+	revision    string
+	devices     []resolvedDevice
+	resolutions map[string]Resolution
 }
 
 func New(backend Backend) *Runtime {
-	return &Runtime{backend: backend, entities: map[string]Entity{}, suspended: true, listeners: map[chan struct{}]struct{}{}, eventListeners: map[*eventQueue]*Set{}}
+	r := &Runtime{sources: map[string]Source{}, listeners: map[chan struct{}]struct{}{}, eventListeners: map[*eventQueue]*Set{}}
+	if backend != nil {
+		r.ha = newHASource(backend)
+		r.RegisterSource("ha", r.ha)
+	}
+	return r
+}
+
+// RegisterSource is called during host construction, before serving requests.
+func (r *Runtime) RegisterSource(kind string, source Source) {
+	r.sources[kind] = source
+	source.Bind(Observer{Changed: r.Changed, Event: r.emitEvent})
+}
+
+func groupDefinitions(d Definition) map[string][]DeviceDefinition {
+	groups := map[string][]DeviceDefinition{}
+	for _, def := range d.Devices {
+		groups[def.SourceType()] = append(groups[def.SourceType()], def)
+	}
+	return groups
 }
 
 func (r *Runtime) Prepare(ctx context.Context, d Definition) (*Set, error) {
+	return r.resolve(d, func(s Source, defs []DeviceDefinition, _ string) (Resolution, error) { return s.Prepare(ctx, defs) })
+}
+
+// RefreshSource re-resolves only the restarted source. A broken installation in
+// another source cannot prevent fresh observations from this one becoming usable.
+func (r *Runtime) RefreshSource(ctx context.Context, kind string) (*Set, error) {
+	current, err := r.Current()
+	if err != nil {
+		return nil, err
+	}
+	return r.resolve(current.definition, func(source Source, defs []DeviceDefinition, name string) (Resolution, error) {
+		if name == kind {
+			if refresher, ok := source.(interface {
+				Refresh(context.Context, []DeviceDefinition, json.RawMessage) (Resolution, error)
+			}); ok {
+				return refresher.Refresh(ctx, defs, current.resolutions[name].Plan)
+			}
+			return source.Prepare(ctx, defs)
+		}
+		return current.resolutions[name], nil
+	})
+}
+
+func (r *Runtime) resolve(d Definition, resolve func(Source, []DeviceDefinition, string) (Resolution, error)) (*Set, error) {
 	if err := d.Validate(); err != nil {
 		return nil, err
 	}
-	if !r.backend.Ready() {
-		return nil, failure("not_ready", "HA runtime is not ready")
+	set := &Set{runtime: r, definition: d, revision: d.Revision(), resolutions: map[string]Resolution{}}
+	groups := groupDefinitions(d)
+	kinds := make([]string, 0, len(groups))
+	for kind := range groups {
+		kinds = append(kinds, kind)
 	}
-	inv, err := r.backend.Inventory(ctx)
-	if err != nil {
-		return nil, failure("backend_error", "read HA inventory: %v", err)
-	}
-	set := &Set{runtime: r, definition: d, revision: d.Revision()}
-	for _, def := range d.Devices {
-		compiled, err := compile(def, inv)
-		if err != nil {
-			return nil, failure("invalid_definition", "%s: %v", def.ID, err)
+	sort.Strings(kinds)
+	for _, kind := range kinds {
+		source, ok := r.sources[kind]
+		if !ok {
+			return nil, failure("invalid_definition", "source %q is not installed", kind)
 		}
-		set.devices = append(set.devices, compiled)
+		resolution, err := resolve(source, groups[kind], kind)
+		if err != nil {
+			return nil, fmt.Errorf("%s source: %w", kind, err)
+		}
+		if len(resolution.Devices) != len(groups[kind]) {
+			return nil, failure("invalid_definition", "%s resolved a different device collection", kind)
+		}
+		set.resolutions[kind] = resolution
 	}
-	r.mu.Lock()
-	for _, entity := range inv.Entities {
-		r.merge(entity)
+	for _, def := range d.Devices {
+		device := set.resolutions[def.SourceType()].Devices[def.ID]
+		if device == nil {
+			return nil, failure("invalid_definition", "%s: source did not resolve device", def.ID)
+		}
+		set.devices = append(set.devices, resolvedDevice{def, device})
 	}
-	r.mu.Unlock()
 	return set, nil
 }
 
 func (r *Runtime) Activate(set *Set) {
 	r.mu.Lock()
 	r.active = set
-	r.suspended = false
-	r.notify()
 	r.mu.Unlock()
+	for kind, source := range r.sources {
+		source.Commit(set.resolutions[kind])
+	}
+	r.Changed()
+}
+
+func (r *Runtime) StartSources(ctx context.Context) error {
+	set, err := r.Current()
+	if err != nil {
+		return err
+	}
+	groups := groupDefinitions(set.definition)
+	var errs []error
+	kinds := make([]string, 0, len(r.sources))
+	for kind := range r.sources {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	for _, kind := range kinds {
+		if err := r.sources[kind].Start(ctx, groups[kind]); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", kind, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (r *Runtime) Current() (*Set, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.active == nil {
-		return nil, failure("not_ready", "device definition has not been resolved against HA")
+		return nil, failure("not_ready", "device definition has not been resolved")
 	}
 	return r.active, nil
 }
@@ -96,34 +191,36 @@ func (r *Runtime) Current() (*Set, error) {
 func (s *Set) Definition() Definition { return s.definition }
 func (s *Set) Revision() string       { return s.revision }
 
+// Controller follows fresh source resolutions without rebuilding HAP identity.
+func (s *Set) Controller() Protocol { return s.runtime }
 func (r *Runtime) List() ([]Snapshot, error) {
-	s, err := r.Current()
-	if err != nil {
-		return nil, err
+	s, e := r.Current()
+	if e != nil {
+		return nil, e
 	}
 	return s.List()
 }
 func (r *Runtime) Get(id string) (Snapshot, error) {
-	s, err := r.Current()
-	if err != nil {
-		return Snapshot{}, err
+	s, e := r.Current()
+	if e != nil {
+		return Snapshot{}, e
 	}
 	return s.Get(id)
 }
 func (r *Runtime) Execute(ctx context.Context, id string, c Command) (Receipt, error) {
-	s, err := r.Current()
-	if err != nil {
-		return Receipt{}, err
+	s, e := r.Current()
+	if e != nil {
+		return Receipt{}, e
 	}
 	return s.Execute(ctx, id, c)
 }
 
 func (s *Set) List() ([]Snapshot, error) {
-	result := make([]Snapshot, 0, len(s.devices))
+	out := make([]Snapshot, 0, len(s.devices))
 	for _, d := range s.devices {
-		result = append(result, s.snapshot(d))
+		out = append(out, s.snapshot(d))
 	}
-	return result, nil
+	return out, nil
 }
 func (s *Set) Get(id string) (Snapshot, error) {
 	for _, d := range s.devices {
@@ -133,128 +230,36 @@ func (s *Set) Get(id string) (Snapshot, error) {
 	}
 	return Snapshot{}, failure("unknown_device", "unknown device %q", id)
 }
-
-func (s *Set) snapshot(d compiledDevice) Snapshot {
-	out := Snapshot{ProtocolVersion: Version, Revision: s.revision, ID: d.definition.ID, Name: d.definition.Name, Profile: d.definition.Profile, HomeKit: Publication{Mode: d.definition.HomeKit.Mode, Port: d.definition.HomeKit.Port}, Capabilities: []Value{}, Services: d.services, Inputs: d.definition.Inputs}
-	ready := s.runtime.backend.Ready()
-	s.runtime.mu.RLock()
-	defer s.runtime.mu.RUnlock()
-	ready = ready && !s.runtime.suspended
-	for _, binding := range d.capabilities {
-		value := Value{Capability: binding.spec}
-		entity, ok := s.runtime.entities[binding.readID]
-		writeEntity, writeExists := s.runtime.entities[binding.writeID]
-		value.CanWrite = ready && binding.write != nil && writeExists && writableSource(writeEntity)
-		if value.CanWrite && binding.canWrite != nil {
-			value.CanWrite = binding.canWrite(writeEntity)
-		}
-		switch {
-		case !ready:
-			value.Error = "HA runtime is not ready"
-		case !ok:
-			value.Error = "source entity is missing: " + binding.readID
-		case entity.State == "unknown" && binding.spec.Kind == "event":
-			value.Error = "尚未接收到按鍵事件"
-		case !online(entity) && !((binding.spec.Kind == "action" || binding.spec.Kind == "enum_action") && writableSource(entity)):
-			value.Error = "source entity is " + entity.State
-		default:
-			observed, err := binding.read(entity)
-			if err != nil {
-				value.Error = err.Error()
-			} else {
-				value.Value = observed
-				value.Available = true
-			}
-		}
-		value.UpdatedAt = entity.UpdatedAt
-		out.Capabilities = append(out.Capabilities, value)
-	}
-	return out
+func (s *Set) snapshot(d resolvedDevice) Snapshot {
+	c := d.device.Contract()
+	return Snapshot{ProtocolVersion: Version, Revision: s.revision, ID: d.definition.ID, Name: d.definition.Name, Profile: d.definition.Profile, HomeKit: Publication{Mode: d.definition.HomeKit.Mode, Port: d.definition.HomeKit.Port}, Capabilities: d.device.Values(), Services: c.Services, Inputs: d.definition.Inputs, Manufacturer: c.Manufacturer, Model: c.Model}
 }
-
-func (s *Set) Execute(ctx context.Context, id string, command Command) (Receipt, error) {
-	s.runtime.mu.RLock()
-	suspended := s.runtime.suspended
-	s.runtime.mu.RUnlock()
-	if suspended || !s.runtime.backend.Ready() {
-		return Receipt{}, failure("not_ready", "HA runtime is not ready")
-	}
+func (s *Set) Execute(ctx context.Context, id string, c Command) (Receipt, error) {
 	for _, d := range s.devices {
 		if d.definition.ID != id {
 			continue
 		}
-		for _, binding := range d.capabilities {
-			if binding.spec.ID != command.Capability {
+		for _, spec := range d.device.Contract().Capabilities {
+			if spec.ID != c.Capability {
 				continue
 			}
-			if binding.write == nil {
-				return Receipt{}, failure("read_only", "%s/%s is read-only", id, command.Capability)
+			if !spec.Writable {
+				return Receipt{}, failure("read_only", "%s/%s is read-only", id, c.Capability)
 			}
-			s.runtime.mu.RLock()
-			entity, ok := s.runtime.entities[binding.writeID]
-			s.runtime.mu.RUnlock()
-			if !ok || !writableSource(entity) || binding.canWrite != nil && !binding.canWrite(entity) {
-				return Receipt{}, failure("source_unavailable", "%s/%s control source is unavailable", id, command.Capability)
+			if err := checkValue(spec, c.Value); err != nil {
+				return Receipt{}, failure("invalid_value", "%s/%s: %v", id, c.Capability, err)
 			}
-			if err := checkValue(binding.spec, command.Value); err != nil {
-				return Receipt{}, failure("invalid_value", "%s/%s: %v", id, command.Capability, err)
+			if err := d.device.Execute(ctx, c); err != nil {
+				return Receipt{}, err
 			}
-			action, err := binding.write(entity, command.Value)
-			if err != nil {
-				return Receipt{}, failure("invalid_value", "%s/%s: %v", id, command.Capability, err)
-			}
-			if err = s.runtime.backend.Invoke(ctx, action); err != nil {
-				return Receipt{}, failure("backend_error", "%s/%s: %v", id, command.Capability, err)
-			}
-			return Receipt{ProtocolVersion: Version, DeviceID: id, Capability: command.Capability, Status: "accepted"}, nil
+			return Receipt{ProtocolVersion: Version, DeviceID: id, Capability: c.Capability, Status: "accepted"}, nil
 		}
-		return Receipt{}, failure("unknown_capability", "unknown capability %q on %s", command.Capability, id)
+		return Receipt{}, failure("unknown_capability", "unknown capability %q on %s", c.Capability, id)
 	}
 	return Receipt{}, failure("unknown_device", "unknown device %q", id)
 }
 
-func (r *Runtime) Update(entity Entity) {
-	r.mu.Lock()
-	previous := r.entities[entity.ID]
-	r.merge(entity)
-	if current := r.entities[entity.ID]; current.UpdatedAt == entity.UpdatedAt && current.State == entity.State {
-		r.emitEntityEvent(entity, previous)
-	}
-	r.notify()
-	r.mu.Unlock()
-}
-func (r *Runtime) Remove(id string) {
-	r.mu.Lock()
-	delete(r.entities, id)
-	r.notify()
-	r.mu.Unlock()
-}
 func (r *Runtime) Changed() { r.mu.Lock(); r.notify(); r.mu.Unlock() }
-
-// A restarted HA process must resolve the definition and obtain a fresh
-// inventory before previous device bindings become usable again.
-func (r *Runtime) Suspend() {
-	r.mu.Lock()
-	r.suspended = true
-	r.entities = map[string]Entity{}
-	r.notify()
-	r.mu.Unlock()
-}
-
-func (r *Runtime) merge(entity Entity) {
-	old, exists := r.entities[entity.ID]
-	if exists {
-		before, e1 := time.Parse(time.RFC3339Nano, old.UpdatedAt)
-		after, e2 := time.Parse(time.RFC3339Nano, entity.UpdatedAt)
-		if e1 == nil && e2 == nil && before.After(after) {
-			return
-		}
-	}
-	r.entities[entity.ID] = entity
-}
-
-// Subscribers receive invalidations, not a lossy event queue. One pending
-// signal means "read the latest full snapshot"; changes can be coalesced.
 func (r *Runtime) Subscribe() (<-chan struct{}, func()) {
 	c := make(chan struct{}, 1)
 	r.mu.Lock()
@@ -272,56 +277,89 @@ func (r *Runtime) notify() {
 	}
 }
 
-func online(e Entity) bool { return e.State != "unavailable" && e.State != "unknown" && e.State != "" }
-
-func numeric(value any) (float64, error) {
-	var n float64
-	switch v := value.(type) {
-	case float64:
-		n = v
-	case string:
-		var err error
-		n, err = strconv.ParseFloat(v, 64)
-		if err != nil {
-			return 0, fmt.Errorf("not a numeric value: %q", v)
-		}
-	default:
-		return 0, fmt.Errorf("missing or non-numeric value")
+// Equality excludes observations and source-private transport plans.
+func (s *Set) SameContract(other *Set) bool {
+	if s.revision != other.revision || len(s.devices) != len(other.devices) {
+		return false
 	}
-	if math.IsNaN(n) || math.IsInf(n, 0) {
-		return 0, fmt.Errorf("non-finite numeric value")
-	}
-	return n, nil
-}
-func checkValue(c Capability, value any) error {
-	switch c.Kind {
-	case "boolean", "action":
-		if _, ok := value.(bool); !ok {
-			return fmt.Errorf("expected boolean")
-		}
-	case "number":
-		n, ok := value.(float64)
-		if !ok || math.IsNaN(n) || math.IsInf(n, 0) {
-			return fmt.Errorf("expected finite number")
-		}
-		if c.Min != nil && n < *c.Min || c.Max != nil && n > *c.Max {
-			return fmt.Errorf("value is outside the supported range")
-		}
-	case "enum", "enum_action":
-		v, ok := value.(string)
-		if !ok {
-			return fmt.Errorf("expected enum string")
-		}
-		for _, o := range c.Options {
-			if o == v {
-				return nil
+	for _, d := range s.devices {
+		found := false
+		for _, o := range other.devices {
+			if o.definition.ID == d.definition.ID {
+				left, _ := json.Marshal(d.device.Contract())
+				right, _ := json.Marshal(o.device.Contract())
+				found = bytes.Equal(left, right)
+				break
 			}
 		}
-		return fmt.Errorf("unsupported value %q", v)
+		if !found {
+			return false
+		}
 	}
-	return nil
+	return true
 }
-func domain(id string) string { d, _, _ := strings.Cut(id, "."); return d }
-func ptr(v float64) *float64  { return &v }
 
-func writableSource(e Entity) bool { return e.State != "unavailable" && e.State != "" }
+func (s *Set) ContractChanges(other *Set) string {
+	changes := map[string]any{}
+	for _, d := range s.devices {
+		for _, o := range other.devices {
+			if d.definition.ID == o.definition.ID {
+				left, _ := json.Marshal(d.device.Contract())
+				right, _ := json.Marshal(o.device.Contract())
+				if !bytes.Equal(left, right) {
+					changes[d.definition.ID] = map[string]Contract{"approved": d.device.Contract(), "observed": o.device.Contract()}
+				}
+			}
+		}
+	}
+	raw, _ := json.Marshal(changes)
+	return string(raw)
+}
+
+type savedContract struct {
+	Version  int                        `json:"version"`
+	Revision string                     `json:"revision"`
+	Plans    map[string]json.RawMessage `json:"plans"`
+}
+
+func ContractPath(dir string, d Definition) string {
+	return filepath.Join(dir, "device-contracts", d.Revision()+".json")
+}
+func (s *Set) SaveContract(dir string) error {
+	plan := savedContract{Version: 1, Revision: s.revision, Plans: map[string]json.RawMessage{}}
+	for kind, r := range s.resolutions {
+		plan.Plans[kind] = r.Plan
+	}
+	data, err := json.MarshalIndent(plan, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := ContractPath(dir, s.definition)
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	if err = os.WriteFile(path+".new", append(data, '\n'), 0600); err != nil {
+		return err
+	}
+	return os.Rename(path+".new", path)
+}
+func (r *Runtime) Restore(dir string, d Definition) (*Set, error) {
+	data, err := os.ReadFile(ContractPath(dir, d))
+	if err != nil {
+		return nil, err
+	}
+	var saved savedContract
+	if err = json.Unmarshal(data, &saved); err != nil {
+		return nil, err
+	}
+	if saved.Version != 1 || saved.Revision != d.Revision() {
+		return nil, failure("invalid_definition", "saved device contract does not match definition")
+	}
+	return r.resolve(d, func(source Source, defs []DeviceDefinition, kind string) (Resolution, error) {
+		plan, ok := saved.Plans[kind]
+		if !ok {
+			return Resolution{}, failure("invalid_definition", "saved %s source contract is missing", kind)
+		}
+		return source.Restore(defs, plan)
+	})
+}

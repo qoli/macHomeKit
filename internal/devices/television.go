@@ -69,8 +69,8 @@ func tvOn(e Entity) bool {
 	return false
 }
 
-func compileTelevision(def DeviceDefinition, inv Inventory) (compiledDevice, error) {
-	d := compiledDevice{definition: def}
+func compileTelevision(def DeviceDefinition, inv Inventory) (haDevice, error) {
+	d := haDevice{definition: def}
 	id, record, err := resolveIdentity(def.Bindings["media_player"].EntityRef, inv)
 	if err != nil {
 		return d, err
@@ -99,7 +99,7 @@ func compileTelevision(def DeviceDefinition, inv Inventory) (compiledDevice, err
 		if write != nil && !hasService(inv, actionDomain, actionService) {
 			return fmt.Errorf("HA action %s.%s is not registered", actionDomain, actionService)
 		}
-		d.capabilities = append(d.capabilities, capabilityBinding{spec: spec, readID: id, writeID: id, read: read, write: write, canWrite: allowed})
+		d.capabilities = append(d.capabilities, haCapability{spec: spec, readID: id, writeID: id, read: read, write: write, canWrite: allowed})
 		return nil
 	}
 	observedPower := func(e Entity) (any, error) {

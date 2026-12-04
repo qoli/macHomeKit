@@ -7,6 +7,7 @@ import (
 )
 
 const Version = 1
+const SchemaVersion = 1
 
 type Definition struct {
 	SchemaVersion int                `json:"schema_version"`
@@ -23,6 +24,24 @@ type DeviceDefinition struct {
 	Services []ServiceDefinition `json:"services,omitempty"`
 	Unmapped []UnmappedEntity    `json:"unmapped,omitempty"`
 	Inputs   []TelevisionInput   `json:"inputs,omitempty"`
+	Source   *SourceReference    `json:"source,omitempty"`
+}
+
+// A missing source is the original HA definition format. Python sources pin an
+// installed, immutable adapter revision; configuration is a private store key.
+type SourceReference struct {
+	Type      string `json:"type"`
+	Adapter   string `json:"adapter"`
+	Revision  string `json:"revision"`
+	DeviceKey string `json:"device_key"`
+	ConfigRef string `json:"config_ref"`
+}
+
+func (d DeviceDefinition) SourceType() string {
+	if d.Source == nil {
+		return "ha"
+	}
+	return d.Source.Type
 }
 
 // Identifier and ID are persistent, Agent-maintained identities. Reordering or
@@ -76,9 +95,10 @@ type EntityRef struct {
 
 type Binding struct {
 	EntityRef
-	Read      *EntityRef `json:"read,omitempty"`
-	Attribute string     `json:"attribute,omitempty"`
-	Unit      string     `json:"unit,omitempty"`
+	Capability string     `json:"capability,omitempty"`
+	Read       *EntityRef `json:"read,omitempty"`
+	Attribute  string     `json:"attribute,omitempty"`
+	Unit       string     `json:"unit,omitempty"`
 }
 
 type Entity struct {
@@ -141,6 +161,7 @@ type Value struct {
 	Available bool   `json:"available"`
 	CanWrite  bool   `json:"can_write"`
 	Value     any    `json:"value,omitempty"`
+	Inferred  bool   `json:"inferred,omitempty"`
 	Error     string `json:"error,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
 }
@@ -155,6 +176,8 @@ type Snapshot struct {
 	Capabilities    []Value             `json:"capabilities"`
 	Services        []ServiceDescriptor `json:"services,omitempty"`
 	Inputs          []TelevisionInput   `json:"inputs,omitempty"`
+	Manufacturer    string              `json:"manufacturer,omitempty"`
+	Model           string              `json:"model,omitempty"`
 }
 
 type DeviceEvent struct {
@@ -162,6 +185,7 @@ type DeviceEvent struct {
 	Capability string `json:"capability"`
 	Value      int    `json:"value"`
 	Timestamp  string `json:"timestamp"`
+	SourceKey  string `json:"-"`
 }
 
 func (s Snapshot) Capability(id string) (Value, bool) {
@@ -197,7 +221,7 @@ func failure(code, format string, args ...any) error {
 }
 
 // Protocol is shared by the Web controller and HAP publisher. Snapshot values
-// always come from observed HA state; a command receipt only means accepted.
+// always come from source observations; a command receipt only means accepted.
 type Protocol interface {
 	List() ([]Snapshot, error)
 	Get(string) (Snapshot, error)

@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
+	"time"
 
 	"github.com/brutella/hap"
 	"github.com/brutella/hap/accessory"
@@ -33,19 +35,28 @@ type Config struct {
 	Types    map[string]string            `json:"types,omitempty"`
 }
 
+const hostFirmware = "0.4.0"
+
+// HAP's signed integer wire format is "int". hap v0.0.35 calls it "int32";
+// our bindings already convert integer observations and validate integer writes.
+const formatSignedInt = "int"
+
 type Bridge struct {
-	mu         sync.Mutex
-	dir        string
-	config     Config
-	store      hap.Store
-	server     *hap.Server
-	cancel     context.CancelFunc
-	done       chan struct{}
-	lastError  string
-	published  []string
-	standalone string
-	port       int
-	OnChange   func()
+	mu                  sync.Mutex
+	dir                 string
+	config              Config
+	store               hap.Store
+	server              *hap.Server
+	cancel              context.CancelFunc
+	done                chan struct{}
+	lastError           string
+	published           []string
+	standalone          string
+	port                int
+	OnChange            func()
+	databaseReads       int
+	databaseReadAt      string
+	databaseAccessories int
 }
 
 func New(dir string) (*Bridge, error) {
@@ -112,6 +123,9 @@ func (b *Bridge) Status() map[string]any {
 	p := b.config.PIN
 	paired, err := b.paired()
 	status := map[string]any{"running": b.server != nil, "paired": paired, "pin": p[:3] + "-" + p[3:5] + "-" + p[5:], "devices": append([]string{}, b.published...), "error": b.lastError}
+	status["database_reads"] = b.databaseReads
+	status["database_read_at"] = b.databaseReadAt
+	status["database_accessories"] = b.databaseAccessories
 	if err != nil {
 		status["error"] = err.Error()
 	}
@@ -165,6 +179,29 @@ func (b *Bridge) Start(set *devices.Set) error {
 	}
 	s.Addr = fmt.Sprintf(":%d", port)
 	installObservedWrites(s, append([]*accessory.A{p.root}, p.accessories...), p.bindings)
+	b.databaseReads = 0
+	b.databaseReadAt = ""
+	b.databaseAccessories = 0
+	installDatabaseReads(s, append([]*accessory.A{p.root}, p.accessories...), func(count int, raw json.RawMessage) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.server != s {
+			return
+		}
+		b.databaseReads++
+		b.databaseReadAt = time.Now().UTC().Format(time.RFC3339Nano)
+		b.databaseAccessories = count
+		// Keep the exact last response private, so acceptance investigations can
+		// compare controller input with typed snapshots without exposing pairings.
+		dir := filepath.Join(b.dir, "diagnostics")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			log.Printf("HomeKit database diagnostic: %v", err)
+			return
+		}
+		if err := os.WriteFile(filepath.Join(dir, "homekit-database.json"), raw, 0600); err != nil {
+			log.Printf("HomeKit database diagnostic: %v", err)
+		}
+	})
 	b.config = p.config
 	if err = b.save(); err != nil {
 		return err
@@ -184,7 +221,7 @@ func (b *Bridge) Start(set *devices.Set) error {
 			case <-runCtx.Done():
 				return
 			case <-changed:
-				updateCharacteristics(set, p.bindings)
+				updateCharacteristics(set.Controller(), p.bindings)
 			case event := <-events:
 				for _, binding := range p.bindings {
 					if binding.event && binding.deviceID == event.DeviceID && binding.capability == event.Capability {
@@ -211,6 +248,32 @@ func (b *Bridge) Start(set *devices.Set) error {
 		}
 	}()
 	return nil
+}
+
+// Explicit database refresh changes only HAP configuration metadata. Identity,
+// allocation and pairing stores remain intact.
+func (b *Bridge) advanceConfiguration() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.published) == 0 {
+		return nil
+	}
+	if b.server != nil {
+		return fmt.Errorf("stop publisher before advancing configuration")
+	}
+	raw, err := b.store.Get("version")
+	if err != nil {
+		return err
+	}
+	version, err := strconv.ParseUint(string(raw), 10, 16)
+	if err != nil {
+		return err
+	}
+	version = (version + 1) & 65535
+	if version == 0 {
+		version = 1
+	}
+	return b.store.Set("version", []byte(strconv.FormatUint(version, 10)))
 }
 
 type publicationPlan struct {
@@ -242,7 +305,7 @@ func (b *Bridge) prepare(set *devices.Set) (*publicationPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	root := accessory.NewBridge(accessory.Info{Name: "macHomeKit", Manufacturer: "macHomeKit", Model: "Monterey Prototype", SerialNumber: "macHomeKit-bridge-1", Firmware: "0.4.0"})
+	root := accessory.NewBridge(accessory.Info{Name: "macHomeKit", Manufacturer: "macHomeKit", Model: "Monterey Prototype", SerialNumber: "macHomeKit-bridge-1", Firmware: hostFirmware})
 	root.Id = 1
 	assignIIDs([]namedService{{"information", root.Info.S}}, config.RootIIDs)
 	var accessories []*accessory.A
@@ -286,7 +349,7 @@ func (b *Bridge) prepare(set *devices.Set) (*publicationPlan, error) {
 		if err != nil {
 			return nil, err
 		}
-		a, ss, cs, err := buildAccessory(set, snapshot, serial)
+		a, ss, cs, err := buildAccessory(set.Controller(), snapshot, serial)
 		if err != nil {
 			return nil, err
 		}
@@ -358,11 +421,14 @@ func assignIIDs(ss []namedService, ids map[string]uint64) {
 }
 
 func buildAccessory(protocol devices.Protocol, snapshot devices.Snapshot, serial string) (*accessory.A, []namedService, []bound, error) {
-	info := accessory.Info{Name: snapshot.Name, Manufacturer: "HA integration", SerialNumber: serial}
+	info := accessory.Info{Name: snapshot.Name, Manufacturer: snapshot.Manufacturer, Model: snapshot.Model, SerialNumber: serial, Firmware: hostFirmware}
 	var a *accessory.A
 	var services []namedService
 	var bindings []bound
 	bind := func(c *characteristic.C, capability string, to, from func(any) (any, error)) {
+		if c.Format == characteristic.FormatInt32 {
+			c.Format = formatSignedInt
+		}
 		meta, _ := snapshot.Capability(capability)
 		if c.Format == characteristic.FormatFloat {
 			if meta.Min != nil {
@@ -491,8 +557,14 @@ func buildAccessory(protocol devices.Protocol, snapshot devices.Snapshot, serial
 		}, nil)
 	case "switch.v1":
 		s := accessory.NewSwitch(info)
+		// A command can be accepted before its physical state changes. Require
+		// a source read in the write response instead of echoing the request.
+		s.Switch.On.Permissions = append(s.Switch.On.Permissions, characteristic.PermissionWriteResponse)
 		a = s.A
 		s.Switch.Primary = true
+		name := characteristic.NewName()
+		name.SetValue(snapshot.Name)
+		s.Switch.AddC(name.C)
 		services = []namedService{{"information", a.Info.S}, {"primary", s.Switch.S}}
 		bind(s.Switch.On.C, "power", identity, identity)
 	case "accessory.v1":

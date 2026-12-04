@@ -1,7 +1,9 @@
 # AGENTS.md
 
-macHomeKit hosts private Home Assistant Core integrations and projects typed
-logical devices through a shared Go Device Protocol to Web controls and HomeKit.
+macHomeKit hosts private Home Assistant Core integrations and independent Python
+device adapters, projecting typed logical devices through one Go Device Protocol
+to Web controls and HomeKit. Read `docs/python-adapters.md` for the script SDK,
+revision-pinned package/dependency deployment and native binding format.
 
 Read `README.md`, `devices/README.md`, and `git status` before changing the project.
 When present, `Private/operations.md` and `Private/docs/` contain this installation's
@@ -46,12 +48,18 @@ Bonjour or passing unit tests alone is not completion.
    determine capabilities. Reuse existing authorization. When a provider is
    missing, investigate compatibility with the pinned runtime before implementing
    it. Provider names alone do not complete setup or discovery configuration.
+   For independent Python sources, investigate the device's actual protocol and
+   SDK, install a reviewed adapter revision and bind its typed capabilities.
+   Keep script configuration/credentials private; validation never starts a worker
+   or controls a device. HA stops and script failures affect their own sources.
 3. Use existing typed profiles/services where possible. Add missing semantics
    through `internal/devices`, `internal/homekit`, Web and their tests. Web and
    HAP use `devices.Protocol`; JSON cannot inject arbitrary HA actions or code.
 4. Keep availability per capability. False/zero, unknown and unavailable are
    different. Commands are non-optimistic: acceptance does not prove a physical
-   change. Preserve ordered, non-replayed button events and all pairing identities.
+   change. Explicitly user-approved device inference policies must be documented
+   and publish `inferred` values separately from physical observations. Preserve
+   ordered, non-replayed button events and all pairing identities.
 5. `tools/organize_xiaomi.py` reads `--current-dir` and writes `--output-dir` plus
    a private `--report`. It preserves other providers and existing identities;
    it does not apply or control devices. Keep unmapped/partial-source reasons.
@@ -78,6 +86,8 @@ go test -race ./internal/... ./cmd/macHomeKit
 go vet ./...
 python3.14 -m unittest discover -s internal/runtime -p '*_test.py'
 python3 -m unittest discover -s tools -p '*_test.py'
+python3.14 -m unittest discover -s internal/adapters -p '*_test.py'
+python3.14 -m unittest discover -s adapters/pc-power -p '*_test.py'
 zsh scripts/package.sh
 ```
 

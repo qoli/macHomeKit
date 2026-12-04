@@ -63,6 +63,10 @@ func TestComposedHAPServicesHaveTypedWritesAndNullUnknowns(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), `"value":null`) {
 		t.Fatalf("unknown CT became a numeric default: %s %v", raw, err)
 	}
+	raw, err = json.Marshal(brightness)
+	if err != nil || !strings.Contains(string(raw), `"format":"int"`) || !strings.Contains(string(raw), `"value":50`) {
+		t.Fatalf("brightness is not a HAP signed integer: %s %v", raw, err)
+	}
 	handler := observedWriteHandler(func(*http.Request) bool { return true }, chars, observed)
 	send := func(c *characteristic.C, v any) {
 		body, _ := json.Marshal(map[string]any{"characteristics": []any{map[string]any{"aid": a.Id, "iid": c.Id, "value": v}}})
@@ -75,6 +79,17 @@ func TestComposedHAPServicesHaveTypedWritesAndNullUnknowns(t *testing.T) {
 	send(brightness, 80)
 	if p.commands[0].Value != float64(80) {
 		t.Fatal("HAP integer brightness not normalized to protocol number")
+	}
+	if brightness.Value() != 50 {
+		t.Fatal("accepted integer write changed observed brightness")
+	}
+	p.snapshot.Capabilities[1].Value = float64(65)
+	updateCharacteristics(p, bs)
+	if brightness.Value() != 65 {
+		t.Fatal("fresh integer observation did not update cache")
+	}
+	if _, valid := hapInput(brightness, 80.5); valid {
+		t.Fatal("fractional integer write accepted")
 	}
 	send(ct, 200)
 	if p.commands[1].Value != float64(5000) {

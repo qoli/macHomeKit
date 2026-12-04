@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -44,20 +45,74 @@ func newDeviceController(dir string, runtime *devices.Runtime, p publisher) (*de
 func (c *deviceController) initialize(ctx context.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	set, err := c.runtime.Prepare(ctx, c.definition)
+	var set *devices.Set
+	var err error
+	if _, currentError := c.runtime.Current(); currentError == nil {
+		set, err = c.runtime.RefreshSource(ctx, "ha")
+	} else {
+		set, err = c.runtime.Prepare(ctx, c.definition)
+	}
 	if err == nil {
 		err = ctx.Err()
 	}
 	if err == nil {
-		if c.publisher.Status()["running"] == true {
-			err = c.publisher.Stop()
-		}
-		c.runtime.Activate(set)
-		if err == nil {
-			err = c.publisher.Start(set)
-		}
+		err = c.activateInitial(ctx, set)
 	}
 	c.record(err)
+}
+
+// Existing installations acquire their first contract after HA is ready. Once
+// saved, publication can start before any transport has connected.
+func (c *deviceController) bootstrap(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set, err := c.runtime.Restore(filepath.Dir(c.path), c.definition)
+	if os.IsNotExist(err) {
+		for _, def := range c.definition.Devices {
+			if def.SourceType() == "ha" {
+				return nil
+			}
+		}
+		set, err = c.runtime.Prepare(ctx, c.definition)
+	}
+	if err == nil {
+		err = c.activateInitial(ctx, set)
+	}
+	c.record(err)
+	var sourceError *devices.Error
+	if errors.As(err, &sourceError) && sourceError.Code == "source_failed" {
+		return nil
+	}
+	return err
+}
+
+func (c *deviceController) activateInitial(ctx context.Context, set *devices.Set) error {
+	if current, err := c.runtime.Current(); err == nil {
+		if !current.SameContract(set) {
+			log.Printf("Device source contract changed: %s", current.ContractChanges(set))
+			return &devices.Error{Code: "invalid_definition", Message: "source capabilities changed; validate and apply the definition explicitly (details in service log)"}
+		}
+		if err = set.SaveContract(filepath.Dir(c.path)); err != nil {
+			return err
+		}
+		c.runtime.Activate(set)
+		return c.runtime.StartSources(ctx)
+	}
+	if err := c.publisher.Validate(set); err != nil {
+		return err
+	}
+	if err := set.SaveContract(filepath.Dir(c.path)); err != nil {
+		return err
+	}
+	c.runtime.Activate(set)
+	sourceError := c.runtime.StartSources(ctx)
+	if err := c.publisher.Start(set); err != nil {
+		return errors.Join(sourceError, err)
+	}
+	if sourceError != nil {
+		return &devices.Error{Code: "source_failed", Message: sourceError.Error()}
+	}
+	return nil
 }
 
 func (c *deviceController) record(err error) {
@@ -85,8 +140,22 @@ func (c *deviceController) apply(ctx context.Context, d devices.Definition) (any
 	if err = c.publisher.Validate(set); err != nil {
 		return nil, &devices.Error{Code: "invalid_definition", Message: err.Error()}
 	}
-	if current, e := c.runtime.Current(); e == nil && current.Revision() == set.Revision() {
+	if current, e := c.runtime.Current(); e == nil && current.SameContract(set) {
+		// A no-change apply can explicitly refresh a suspended source after its
+		// initial metadata settled; publication and the definition file stay put.
+		if err = set.SaveContract(filepath.Dir(c.path)); err != nil {
+			return nil, err
+		}
+		c.runtime.Activate(set)
+		sourceError := c.runtime.StartSources(ctx)
+		c.record(sourceError)
+		if sourceError != nil {
+			return nil, &devices.Error{Code: "source_failed", Message: sourceError.Error()}
+		}
 		return map[string]any{"applied": true, "changed": false, "revision": set.Revision()}, nil
+	}
+	if err = set.SaveContract(filepath.Dir(c.path)); err != nil {
+		return nil, err
 	}
 	if err = devices.WriteDefinition(c.path, d); err != nil {
 		return nil, err
@@ -97,12 +166,16 @@ func (c *deviceController) apply(ctx context.Context, d devices.Definition) (any
 		err = c.publisher.Stop()
 	}
 	c.runtime.Activate(set)
+	sourceError := c.runtime.StartSources(ctx)
 	if err == nil {
 		err = c.publisher.Start(set)
 	}
-	c.record(err)
+	c.record(errors.Join(sourceError, err))
 	if err != nil {
 		return nil, &devices.Error{Code: "publication_failed", Message: "devices.json was saved and activated, but HomeKit publication failed: " + err.Error()}
+	}
+	if sourceError != nil {
+		return nil, &devices.Error{Code: "source_failed", Message: "devices.json was saved and activated, but a source failed to start: " + sourceError.Error()}
 	}
 	return map[string]any{"applied": true, "changed": true, "revision": set.Revision()}, nil
 }
@@ -193,7 +266,8 @@ func (c *deviceController) routes(mux *http.ServeMux, backend devices.Backend) {
 			c.mu.Lock()
 			diff := c.definition.Diff(d)
 			c.mu.Unlock()
-			deviceResponse(w, map[string]any{"valid": true, "revision": set.Revision(), "diff": diff, "devices": list}, err)
+			current, currentError := c.runtime.Current()
+			deviceResponse(w, map[string]any{"valid": true, "revision": set.Revision(), "contract_changed": currentError != nil || !current.SameContract(set), "diff": diff, "devices": list}, err)
 		})
 	}
 }
@@ -260,7 +334,7 @@ func deviceResponse(w http.ResponseWriter, value any, err error) {
 		switch e.Code {
 		case "unknown_device", "unknown_capability":
 			status = http.StatusNotFound
-		case "not_ready", "source_unavailable":
+		case "not_ready", "source_unavailable", "source_failed":
 			status = http.StatusServiceUnavailable
 		case "backend_error":
 			status = http.StatusBadGateway
