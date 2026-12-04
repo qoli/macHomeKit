@@ -13,6 +13,7 @@ func televisionFixture() (*testBackend, Definition) {
 
 func TestTelevisionUsesObservedStateAndCurrentProviderFeatures(t *testing.T) {
 	b, d := televisionFixture()
+	d.Devices[0].Inputs[0].Name = "Desk PC"
 	r, set := activated(t, b, d)
 	read := func(id string) Value {
 		s, _ := set.Get("lg")
@@ -24,6 +25,9 @@ func TestTelevisionUsesObservedStateAndCurrentProviderFeatures(t *testing.T) {
 	}
 	if len(b.actions) != 0 || read("volume").Value != float64(39) || read("power").Value != true || read("power").Writable {
 		t.Fatal("invented state or construction side effect")
+	}
+	if read("source").ValueLabels["PC"] != "Desk PC" || read("power").ValueLabels["false"] != "關閉" {
+		t.Fatal("presentation labels did not follow the declared input and typed capability")
 	}
 	commands := []Command{{"volume", float64(40)}, {"mute", true}, {"source", "YouTube"}, {"remote_key", "back"}, {"volume_step", "down"}, {"remote_key", "play_pause"}}
 	for _, c := range commands {

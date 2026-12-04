@@ -6,6 +6,48 @@ from organize_xiaomi import organize, read_sources, write_sources
 
 
 class OrganizationContractTest(unittest.TestCase):
+    def test_curated_exclusions_survive_inventory_refresh_without_hiding_outlet_load(self):
+        rows = [dict(id=rid, entity_id=eid, unique_id=rid, platform='xiaomi_home', device_id='physical')
+                for rid, eid in [('relay', 'switch.plug_on_p_2_1'),
+                                 ('config', 'switch.renamed_protection'),
+                                 ('internal', 'sensor.plug_temperature'),
+                                 ('meter', 'sensor.plug_power'),
+                                 ('event', 'event.plug_button')]]
+        refs = {r['id']: {k: r[k] for k in ('entity_id', 'unique_id', 'platform')} | {'registry_id': r['id']}
+                for r in rows}
+        inventory = dict(registry=dict(entities=rows, devices=[dict(id='physical', name='Plug')]), entities=[
+            dict(entity_id=rows[0]['entity_id'], state='on', attributes=dict(friendly_name='Plug Power')),
+            dict(entity_id=rows[1]['entity_id'], state='off', attributes=dict(friendly_name='Protection')),
+            dict(entity_id=rows[2]['entity_id'], state='45', attributes=dict(unit_of_measurement='°C')),
+            dict(entity_id=rows[3]['entity_id'], state='1', attributes=dict(device_class='power', unit_of_measurement='W')),
+            dict(entity_id=rows[4]['entity_id'], state='unknown', attributes=dict(device_class='button')),
+        ])
+        current = dict(schema_version=1, devices=[dict(
+            id='permanent-plug', name='My Plug', profile='accessory.v1', homekit=dict(mode='bridge'), bindings={},
+            services=[dict(id='relay', name='電源', type='outlet', bindings=dict(value=refs['relay'], in_use=refs['meter']))],
+            unmapped=[refs['config'] | dict(entity_id='switch.old_protection', name='Protection', reason='Settings stay in the provider app.'),
+                      refs['internal'] | dict(name='Internal temperature', reason='This is not room temperature.'),
+                      refs['event'] | dict(name='Button', reason='Not selected for publication.'),
+                      refs['meter'] | dict(name='Power', reason='Only the load flag is published.')])])
+        candidate, report = organize(inventory, current)
+        device = candidate['devices'][0]
+        self.assertEqual(device['services'], current['devices'][0]['services'])
+        self.assertEqual(device['id'], 'permanent-plug')
+        excluded = {r['registry_id']: r for r in device['unmapped']}
+        self.assertEqual(excluded['config']['entity_id'], 'switch.renamed_protection')
+        self.assertEqual(excluded['config']['reason'], 'Settings stay in the provider app.')
+        self.assertEqual(report['counts'], dict(native=1, partial=1, unsupported=3))
+        self.assertEqual(organize(inventory, candidate), (candidate, report))
+        # Removing a reviewed exclusion explicitly allows the source to return.
+        device['unmapped'] = [r for r in device['unmapped'] if r['registry_id'] != 'config']
+        restored, _ = organize(inventory, candidate)
+        self.assertIn('config', {s['id'] for s in restored['devices'][0]['services']})
+        # A wholly excluded meter must not return indirectly as OutletInUse.
+        device['services'][0]['type'] = 'switch'
+        del device['services'][0]['bindings']['in_use']
+        without_load, _ = organize(inventory, candidate)
+        self.assertEqual(without_load['devices'][0]['services'][0], device['services'][0])
+
     def test_every_xiaomi_entity_is_accounted_without_state_leak_or_fake_mapping(self):
         rows = [
             dict(id='lamp-reg', entity_id='light.lamp', unique_id='lamp', platform='xiaomi_home', device_id='physical'),

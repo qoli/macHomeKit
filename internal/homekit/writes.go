@@ -93,6 +93,13 @@ func observedWriteHandler(authorized func(*http.Request) bool, chars map[[2]uint
 					}
 				}
 			}
+			if code != 0 {
+				format := "unknown"
+				if c != nil {
+					format = c.Format
+				}
+				log.Printf("HomeKit characteristic request failed aid=%d iid=%d format=%s value_type=%T write=%t events=%t status=%d client=%s", item.AID, item.IID, format, item.Value, item.Value != nil, item.Events != nil, code, r.RemoteAddr)
+			}
 			if code != 0 || entry["value"] != nil {
 				entry["status"] = code
 				result = append(result, entry)
@@ -134,8 +141,15 @@ func hapInput(c *characteristic.C, value any) (any, bool) {
 		n, ok := value.(float64)
 		return n, ok && !math.IsNaN(n) && !math.IsInf(n, 0)
 	case characteristic.FormatBool:
-		b, ok := value.(bool)
-		return b, ok
+		switch v := value.(type) {
+		case bool:
+			return v, true
+		case float64:
+			// HAP controllers also encode booleans as the JSON numbers 0/1.
+			if v == 0 || v == 1 {
+				return v == 1, true
+			}
+		}
 	}
 	return nil, false
 }

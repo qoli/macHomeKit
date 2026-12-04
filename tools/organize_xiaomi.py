@@ -2,6 +2,7 @@
 
 Reads the agent inventory export, never calls a device action or applies changes.
 Existing logical IDs, names and base profiles are preserved by registry identity.
+Previously unmapped sources stay unpublished until their exclusion is removed.
 """
 import argparse
 import collections
@@ -68,12 +69,15 @@ def organize(inventory, current):
     def ref(r):
         return {key: r[key] for key in ('entity_id', 'unique_id', 'platform')} | {'registry_id': r['id']}
 
+    def record(binding):
+        return by_registry.get(binding['registry_id']) if binding.get('registry_id') else registry.get(binding.get('entity_id'))
+
     existing = {}
     for device in current['devices']:
         refs = list(device.get('bindings', {}).values())
         refs += [b for s in device.get('services', []) for b in s['bindings'].values()]
         for b in refs:
-            r = by_registry.get(b.get('registry_id')) or registry.get(b.get('entity_id'))
+            r = record(b)
             if r:
                 existing[r['device_id']] = device
                 break
@@ -90,32 +94,53 @@ def organize(inventory, current):
         hardware = physical[did]
         old = existing.get(did)
         device = copy.deepcopy(old) if old else {'id': 'xiaomi-' + did, 'name': hardware['name'], 'profile': 'accessory.v1', 'homekit': {'mode': 'bridge'}, 'bindings': {}}
+        previous_services = {s['id']: s for s in device.get('services', [])}
+        published = set()
+        bindings = list(device.get('bindings', {}).values())
+        bindings += [b for s in previous_services.values() for b in s['bindings'].values()]
+        for binding in bindings:
+            for b in [binding] + ([binding['read']] if binding.get('read') else []):
+                r = record(b)
+                if r:
+                    published.add(r['id'])
+        # Unmapped can also describe a partial mapping (e.g. watts used only as
+        # OutletInUse). Keep those mapped; honor exclusions of unbound sources.
+        exclusions = {}
+        for omitted in device.get('unmapped', []):
+            r = record(omitted)
+            if r and r['id'] not in published:
+                exclusions[r['id']] = omitted
         if not old:
             device['name'] = {'人体传感器': '人體感應器', '温度计': '溫濕度計', '小米智能多模网关2': '米家多模網關2'}.get(device['name'], device['name'])
         device['services'], device['unmapped'] = [], []
         covered = {}
         for role, binding in device.get('bindings', {}).items():
             for b in [binding] + ([binding['read']] if binding.get('read') else []):
-                r = by_registry.get(b.get('registry_id')) or registry.get(b.get('entity_id'))
+                r = record(b)
                 if r:
                     covered[r['entity_id']] = 'profile:' + role
         entities = {r['entity_id']: states.get(r['entity_id']) for r in groups[did]}
-        power_meters = [r for r in groups[did] if (entities[r['entity_id']] or {}).get('attributes', {}).get('device_class') == 'power' and (entities[r['entity_id']] or {}).get('attributes', {}).get('unit_of_measurement') == 'W']
+        power_meters = [r for r in groups[did] if r['id'] not in exclusions and (entities[r['entity_id']] or {}).get('attributes', {}).get('device_class') == 'power' and (entities[r['entity_id']] or {}).get('attributes', {}).get('unit_of_measurement') == 'W']
         event_roles = {}
         for r in groups[did]:
             e = entities[r['entity_id']]
-            if e and r['entity_id'].startswith('event.') and e['attributes'].get('device_class') == 'button':
+            if r['id'] not in exclusions and e and r['entity_id'].startswith('event.') and e['attributes'].get('device_class') == 'button':
                 role = 'double' if 'double_click' in r['entity_id'] else 'long' if 'long_press' in r['entity_id'] else 'single'
                 if role in event_roles:
                     raise ValueError(f"Ambiguous button role in {hardware['name']}: {role}")
                 event_roles[role] = r
         if event_roles:
             service = {'id': 'buttons', 'name': device['name'] + ' 按鍵', 'type': 'stateless_switch', 'bindings': {role: ref(r) for role, r in event_roles.items()}}
+            if 'buttons' in previous_services:
+                service['name'] = previous_services['buttons']['name']
             device['services'].append(service)
             covered.update({r['entity_id']: 'service:buttons.' + role for role, r in event_roles.items()})
         for r in sorted(groups[did], key=lambda r: r['entity_id']):
             eid = r['entity_id']
             if eid in covered:
+                continue
+            if r['id'] in exclusions:
+                device['unmapped'].append(copy.deepcopy(exclusions[r['id']]) | ref(r))
                 continue
             e = entities[eid]
             if e is None:
@@ -131,6 +156,8 @@ def organize(inventory, current):
                     name = name[len(category):]
                     break
             service = {'id': r['id'], 'name': name, 'bindings': {'value': ref(r)}}
+            if r['id'] in previous_services:
+                service['name'] = previous_services[r['id']]['name']
             kind, reason = None, None
             if domain == 'switch':
                 kind = 'switch'

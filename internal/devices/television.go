@@ -111,7 +111,7 @@ func compileTelevision(def DeviceDefinition, inv Inventory) (haDevice, error) {
 		}
 		return nil, fmt.Errorf("TV power is %s", e.State)
 	}
-	_ = add(Capability{ID: "power", Label: "電視電源", Kind: "boolean"}, observedPower, "", "", nil, nil)
+	_ = add(Capability{ID: "power", Label: "電視電源", Kind: "boolean", ValueLabels: map[string]string{"true": "開啟", "false": "關閉"}}, observedPower, "", "", nil, nil)
 	action := func(domain, service, field string, transform func(any) any) func(Entity, any) (Action, error) {
 		return func(e Entity, v any) (Action, error) {
 			data := map[string]any{}
@@ -154,7 +154,7 @@ func compileTelevision(def DeviceDefinition, inv Inventory) (haDevice, error) {
 				write = action(domain, service, "volume_level", func(v any) any { return v.(float64) / 100 })
 			}
 		case "mute":
-			spec = Capability{ID: "mute", Label: "靜音", Kind: "boolean", Writable: true}
+			spec = Capability{ID: "mute", Label: "靜音", Kind: "boolean", Writable: true, ValueLabels: map[string]string{"true": "靜音", "false": "取消靜音"}}
 			read = func(e Entity) (any, error) {
 				if !tvOn(e) {
 					return nil, fmt.Errorf("TV is off")
@@ -164,7 +164,7 @@ func compileTelevision(def DeviceDefinition, inv Inventory) (haDevice, error) {
 			flag, service = tvMute, "volume_mute"
 			write = action(domain, service, "is_volume_muted", nil)
 		case "volume_step":
-			spec = Capability{ID: "volume_step", Label: "調整音量", Kind: "enum_action", Writable: true, Options: []string{"up", "down"}}
+			spec = Capability{ID: "volume_step", Label: "調整音量", Kind: "enum_action", Writable: true, Options: []string{"up", "down"}, ValueLabels: map[string]string{"up": "增加音量", "down": "降低音量"}}
 			read = noValue
 			flag, service = tvVolumeStep, "volume_up"
 			if !hasService(inv, domain, "volume_down") {
@@ -172,9 +172,10 @@ func compileTelevision(def DeviceDefinition, inv Inventory) (haDevice, error) {
 			}
 			write = func(e Entity, v any) (Action, error) { return action(domain, "volume_"+v.(string), "", nil)(e, v) }
 		case "source":
-			spec = Capability{ID: "source", Label: "輸入來源", Kind: "enum", Writable: true}
+			spec = Capability{ID: "source", Label: "輸入來源", Kind: "enum", Writable: true, ValueLabels: map[string]string{}}
 			for _, input := range def.Inputs {
 				spec.Options = append(spec.Options, input.Source)
+				spec.ValueLabels[input.Source] = input.Name
 			}
 			read = func(e Entity) (any, error) {
 				if !tvOn(e) {
@@ -207,6 +208,7 @@ func compileTelevision(def DeviceDefinition, inv Inventory) (haDevice, error) {
 				return d, fmt.Errorf("remote requires an identified webostv entity")
 			}
 			spec = Capability{ID: "remote_key", Label: "遙控器", Kind: "enum_action", Writable: true, Options: []string{"up", "down", "left", "right", "select", "back", "exit", "home", "info", "play", "pause", "play_pause", "rewind", "fast_forward"}}
+			spec.ValueLabels = map[string]string{"up": "上", "down": "下", "left": "左", "right": "右", "select": "確認", "back": "返回", "exit": "離開", "home": "主頁", "info": "資訊", "play": "播放", "pause": "暫停", "play_pause": "播放／暫停", "rewind": "倒轉", "fast_forward": "快轉"}
 			read = noValue
 			domain, service = "webostv", "button"
 			if !hasService(inv, "media_player", "media_play_pause") {

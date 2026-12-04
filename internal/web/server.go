@@ -2,7 +2,7 @@ package web
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +24,26 @@ import (
 
 //go:embed index.html
 var index []byte
+
+//go:embed assets
+var consoleAssets embed.FS
+
+func consoleRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(index)
+	})
+	files := http.FileServer(http.FS(consoleAssets))
+	mux.Handle("GET /assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		files.ServeHTTP(w, r)
+	}))
+}
 
 func Serve(ctx context.Context, dir string) error {
 	ctx, cancel := context.WithCancel(ctx)
@@ -63,14 +83,7 @@ func Serve(ctx context.Context, dir string) error {
 	}
 	mux := http.NewServeMux()
 	controller.routes(mux, backend)
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(index)
-	})
+	consoleRoutes(mux)
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]any{"runtime": m.Status(), "adapters": pythonAdapters.Status(), "homekit": b.Status(), "configuration": controller.status()}, nil)
 	})

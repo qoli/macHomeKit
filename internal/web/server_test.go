@@ -10,6 +10,29 @@ import (
 	"testing"
 )
 
+func TestConsoleServesTheEmbeddedModuleGraphWithoutCachedOldControls(t *testing.T) {
+	mux := http.NewServeMux()
+	consoleRoutes(mux)
+	for _, path := range []string{"/", "/assets/console.mjs", "/assets/device-console.mjs", "/assets/device-model.mjs", "/assets/console.css"} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || w.Body.Len() == 0 {
+			t.Fatalf("console asset %s: status=%d headers=%v body=%s", path, w.Code, w.Header(), w.Body.String())
+		}
+		if strings.HasSuffix(path, ".mjs") && !strings.Contains(w.Header().Get("Content-Type"), "javascript") {
+			t.Fatalf("module %s is not executable JavaScript: %s", path, w.Header().Get("Content-Type"))
+		}
+	}
+	if !strings.Contains(string(index), `type="module" src="/assets/console.mjs"`) {
+		t.Fatal("HTML does not load the declared console entry module")
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/assets/missing.mjs", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatal("missing module was replaced by the HTML shell")
+	}
+}
+
 func TestSettingsRejectRebindingAndCrossOriginWrites(t *testing.T) {
 	for _, tc := range []struct {
 		host, origin string

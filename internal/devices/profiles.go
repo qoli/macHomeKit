@@ -67,6 +67,9 @@ func compile(def DeviceDefinition, inv Inventory) (haDevice, error) {
 	}
 	id := main.entity.ID
 	add := func(spec Capability, readID string, read func(Entity) (any, error), writeID string, write func(Entity, any) (Action, error)) error {
+		if spec.Kind == "boolean" && spec.ValueLabels == nil {
+			spec.ValueLabels = map[string]string{"true": "開啟", "false": "關閉"}
+		}
 		if write != nil {
 			probe := any(false)
 			switch spec.Kind {
@@ -151,7 +154,7 @@ func compile(def DeviceDefinition, inv Inventory) (haDevice, error) {
 		if len(modes) == 0 {
 			return device, fmt.Errorf("no thermostat-compatible HVAC modes")
 		}
-		err = add(Capability{ID: "mode", Label: "模式", Kind: "enum", Writable: true, Options: modes}, id, func(e Entity) (any, error) {
+		err = add(Capability{ID: "mode", Label: "模式", Kind: "enum", Writable: true, Options: modes, ValueLabels: map[string]string{"off": "關閉", "heat": "暖氣", "cool": "冷氣", "auto": "自動", "heat_cool": "冷暖自動"}}, id, func(e Entity) (any, error) {
 			if _, ok := HVACMode[e.State]; !ok {
 				return nil, fmt.Errorf("HVAC mode %q cannot be represented by climate.v1", e.State)
 			}
@@ -182,7 +185,7 @@ func compile(def DeviceDefinition, inv Inventory) (haDevice, error) {
 				return device, err
 			}
 		}
-		if err = add(Capability{ID: "activity", Label: "運轉狀態", Kind: "enum", Options: []string{"off", "idle", "heating", "cooling"}}, id, func(e Entity) (any, error) {
+		if err = add(Capability{ID: "activity", Label: "運轉狀態", Kind: "enum", Options: []string{"off", "idle", "heating", "cooling"}, ValueLabels: map[string]string{"off": "關閉", "idle": "待機", "heating": "製熱中", "cooling": "製冷中"}}, id, func(e Entity) (any, error) {
 			v, ok := e.Attributes["hvac_action"].(string)
 			if !ok {
 				return nil, fmt.Errorf("hvac_action is not available")

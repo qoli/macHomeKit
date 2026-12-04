@@ -47,3 +47,12 @@ filter a deployment; use a separate source directory for a separate collection.
 
 Inventory exports, candidate directories, mapping reports and investigations
 belong under the ignored `Private/` directory, outside this source collection.
+
+Choose services for daily use rather than publishing every provider setting as
+a separate control. Keep omitted source identities and reasons in `unmapped`,
+including supported functions deliberately left out of this collection.
+`tools/organize_xiaomi.py` preserves those exclusions and existing service names
+on later inventory refreshes. A source also used by an active binding remains
+mapped (for example watts used only for `OutletInUse`). To publish an excluded
+source, explicitly add its binding or remove its `unmapped` record before
+generating and reviewing the next candidate.

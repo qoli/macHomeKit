@@ -196,6 +196,7 @@ func (d *haResolved) Values() []Value {
 			value.Error = "source entity is missing: " + binding.readID
 		case entity.State == "unknown" && binding.spec.Kind == "event":
 			value.Error = "尚未接收到按鍵事件"
+			value.ErrorCode = "awaiting_event"
 		case !online(entity) && !((binding.spec.Kind == "action" || binding.spec.Kind == "enum_action") && writableSource(entity)):
 			value.Error = "source entity is " + entity.State
 		default:

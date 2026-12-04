@@ -89,6 +89,9 @@ func compileServices(d haDevice, inv Inventory) (haDevice, error) {
 			spec.ID = s.ID + "." + role
 			spec.Label = s.Name + " · " + spec.Label
 			spec.Writable = writer != nil
+			if spec.Kind == "boolean" && spec.ValueLabels == nil {
+				spec.ValueLabels = map[string]string{"true": "開啟", "false": "關閉"}
+			}
 			for _, name := range services {
 				if !hasService(inv, domain(id), name) {
 					return fmt.Errorf("%s: HA action %s.%s is not registered", s.ID, domain(id), name)
@@ -122,7 +125,7 @@ func compileServices(d haDevice, inv Inventory) (haDevice, error) {
 				if domain(meter.entity.ID) != "sensor" || meter.entity.Attributes["unit_of_measurement"] != "W" {
 					return d, fmt.Errorf("%s: outlet in_use requires a watt sensor", s.ID)
 				}
-				spec := Capability{ID: s.ID + ".in_use", Label: s.Name + " · 負載使用中", Kind: "boolean"}
+				spec := Capability{ID: s.ID + ".in_use", Label: s.Name + " · 負載使用中", Kind: "boolean", ValueLabels: map[string]string{"true": "有負載", "false": "無負載"}}
 				d.capabilities = append(d.capabilities, haCapability{spec: spec, readID: meter.entity.ID, read: func(e Entity) (any, error) {
 					n, err := numeric(e.State)
 					if err != nil {
@@ -247,7 +250,7 @@ func compileServices(d haDevice, inv Inventory) (haDevice, error) {
 				return d, err
 			}
 			if s.Type == "battery" {
-				if err := add("low", Capability{Label: "低電量", Kind: "boolean"}, func(e Entity) (any, error) {
+				if err := add("low", Capability{Label: "低電量", Kind: "boolean", ValueLabels: map[string]string{"true": "電量偏低", "false": "正常"}}, func(e Entity) (any, error) {
 					n, err := numeric(e.State)
 					if err != nil {
 						return nil, err
@@ -261,7 +264,7 @@ func compileServices(d haDevice, inv Inventory) (haDevice, error) {
 			if err := requireDomain("binary_sensor"); err != nil {
 				return d, err
 			}
-			if err := add("value", Capability{Label: "移動", Kind: "boolean"}, powerValue, nil); err != nil {
+			if err := add("value", Capability{Label: "移動", Kind: "boolean", ValueLabels: map[string]string{"true": "偵測到移動", "false": "未偵測到移動"}}, powerValue, nil); err != nil {
 				return d, err
 			}
 		case "button":
@@ -314,7 +317,8 @@ func compileServices(d haDevice, inv Inventory) (haDevice, error) {
 					return d, fmt.Errorf("%s: each button source requires one declared event type", s.ID)
 				}
 				value := map[string]int{"single": 0, "double": 1, "long": 2}[role]
-				spec := Capability{ID: s.ID + "." + role, Label: s.Name + " · " + role, Kind: "event"}
+				label := map[string]string{"single": "單按", "double": "雙按", "long": "長按"}[role]
+				spec := Capability{ID: s.ID + "." + role, Label: s.Name + " · " + label, Kind: "event"}
 				d.capabilities = append(d.capabilities, haCapability{spec: spec, readID: source.entity.ID, eventValue: &value, eventType: eventTypes[0], read: func(e Entity) (any, error) {
 					if e.Attributes["event_type"] != eventTypes[0] {
 						return nil, fmt.Errorf("button has no matching observed event")

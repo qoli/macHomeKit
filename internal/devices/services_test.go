@@ -123,6 +123,39 @@ func TestButtonEventsDoNotReplayOrCoalesce(t *testing.T) {
 	default:
 	}
 }
+
+func TestWaitingButtonObservationIsDistinctFromAnUnavailableSource(t *testing.T) {
+	b, d := compositionFixture()
+	for i := range b.inventory.Entities {
+		if b.inventory.Entities[i].ID == "event.click" {
+			b.inventory.Entities[i].State = "unknown"
+		}
+	}
+	r, set := activated(t, b, d)
+	read := func() Value {
+		snapshot, err := set.Get("combined")
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, ok := snapshot.Capability("remote.single")
+		if !ok {
+			t.Fatal("declared button capability was removed")
+		}
+		return value
+	}
+	if value := read(); value.Available || value.Value != nil || value.ErrorCode != "awaiting_event" || value.Error == "" || value.Label != "Remote · 單按" {
+		t.Fatalf("waiting button was fabricated or reported as an unrelated failure: %+v", value)
+	}
+	r.Update(Entity{ID: "event.click", State: "2026-12-04T01:00:00Z", Attributes: map[string]any{"event_type": "Click"}})
+	if value := read(); !value.Available || value.ErrorCode != "" || value.Error != "" {
+		t.Fatalf("fresh event retained the waiting status: %+v", value)
+	}
+	r.Suspend()
+	if value := read(); value.Available || value.ErrorCode == "awaiting_event" || value.Error != "HA runtime is not ready" {
+		t.Fatalf("offline source was presented as an idle button: %+v", value)
+	}
+}
+
 func TestServiceValidationRejectsMistypedOrAmbiguousSources(t *testing.T) {
 	for _, mutate := range []func(*Definition){func(d *Definition) {
 		d.Devices[0].Services[1].Bindings["in_use"] = Binding{EntityRef: EntityRef{EntityID: "sensor.battery"}}

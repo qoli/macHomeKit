@@ -145,15 +145,16 @@ type Backend interface {
 }
 
 type Capability struct {
-	ID       string   `json:"id"`
-	Label    string   `json:"label"`
-	Kind     string   `json:"kind"`
-	Writable bool     `json:"writable"`
-	Unit     string   `json:"unit,omitempty"`
-	Min      *float64 `json:"min,omitempty"`
-	Max      *float64 `json:"max,omitempty"`
-	Step     *float64 `json:"step,omitempty"`
-	Options  []string `json:"options,omitempty"`
+	ID          string            `json:"id"`
+	Label       string            `json:"label"`
+	Kind        string            `json:"kind"`
+	Writable    bool              `json:"writable"`
+	Unit        string            `json:"unit,omitempty"`
+	Min         *float64          `json:"min,omitempty"`
+	Max         *float64          `json:"max,omitempty"`
+	Step        *float64          `json:"step,omitempty"`
+	Options     []string          `json:"options,omitempty"`
+	ValueLabels map[string]string `json:"value_labels,omitempty"`
 }
 
 type Value struct {
@@ -163,6 +164,7 @@ type Value struct {
 	Value     any    `json:"value,omitempty"`
 	Inferred  bool   `json:"inferred,omitempty"`
 	Error     string `json:"error,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
 }
 

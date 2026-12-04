@@ -6,6 +6,12 @@ projects logical Devices into Apple Home. Web controls and HomeKit share the sam
 observed state, availability and commands. No HAOS, Docker or virtual machine is
 required.
 
+The Web console generates controls from the capabilities resolved from device
+JSON, including their types, ranges, options and value labels. Undeclared
+features are not rendered. Waiting button events, unavailable readings and
+approved inferred values are distinct; original source errors remain available
+in each card's state details.
+
 Supported profiles include `fan.v1`, `climate.v1`, `switch.v1`, `television.v1`
 and composed `accessory.v1` services for lights, outlets, sensors and buttons.
 The worker loads Xiaomi Home and LG webOS with their required dependencies and
@@ -114,6 +120,7 @@ history and real Apple Home acceptance live locally under `Private/`.
 ```sh
 go test -race ./internal/... ./cmd/macHomeKit
 go vet ./...
+node --test internal/web/console.test.mjs
 python3.14 -m unittest discover -s internal/runtime -p '*_test.py'
 python3 -m unittest discover -s tools -p '*_test.py'
 python3.14 -m unittest discover -s internal/adapters -p '*_test.py'
