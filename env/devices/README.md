@@ -3,7 +3,7 @@
 Maintain one JSON object per physical device, grouped by provider:
 
 ```text
-devices/
+env/devices/
   xiaomi/<logical-device-id>.json
   webos/<logical-device-id>.json
   python/<logical-device-id>.json
@@ -17,7 +17,7 @@ input identity when splitting an installation's definition.
 
 Python sources additionally pin an installed `source` (adapter, revision,
 device_key, config_ref), and bind typed `capability` references. HA definitions
-retain their existing format. See [Python adapters](../docs/python-adapters.md)
+retain their existing format. See [Python adapters](../../docs/python-adapters.md)
 for authoring, dependency installation and the supported profile/service bindings.
 
 The directory is a complete desired collection. The CLI reads all `*.json`
@@ -28,8 +28,8 @@ conflicting publication ports and invalid sources fail before apply. A missing
 or empty source directory is an error, not a request to remove every accessory.
 
 ```sh
-go run ./cmd/macHomeKit devices validate --dir ./devices --server "$homekit_server"
-go run ./cmd/macHomeKit devices apply --dir ./devices --server "$homekit_server"
+go run ./cmd/macHomeKit devices validate --dir ./env/devices --server "$homekit_server"
+go run ./cmd/macHomeKit devices apply --dir ./env/devices --server "$homekit_server"
 ```
 
 Validate previews the complete diff against the running service. Apply persists
@@ -39,14 +39,14 @@ the repository or embedded in the signed App bundle. `--file PATH` remains an
 explicit import option, including for an intentionally empty collection.
 
 Real entity/registry IDs and household names are private installation data.
-This directory's `.gitignore` ignores JSON sources by default. Add an exception
-such as `!webos/example-tv.json` only after reviewing that file for publication.
-The root ignore file deliberately does not ignore this directory, so selected
-sources can be published without exposing the others. Git ignore rules never
-filter a deployment; use a separate source directory for a separate collection.
+[`env/.gitignore`](../.gitignore) keeps this directory's contents private by
+default, except this guide. Add publication exceptions only for explicitly
+reviewed sources. Git ignore rules never filter a deployment; use a separate
+source directory for a separate collection.
 
-Inventory exports, candidate directories, mapping reports and investigations
-belong under the ignored `Private/` directory, outside this source collection.
+Device and adapter notes belong under [`env/docs/`](../docs/README.md).
+Keep inventory exports, candidates, mapping reports and investigation evidence
+outside this source collection, for example in an ignored `env/reports/`.
 
 Choose services for daily use rather than publishing every provider setting as
 a separate control. Keep omitted source identities and reasons in `unmapped`,

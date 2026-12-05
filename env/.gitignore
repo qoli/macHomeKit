@@ -1,0 +1,20 @@
+# Household content stays local. Publish the directory guides and the existing
+# reviewed PC adapter only; Git ignore never filters deployment inputs.
+/*
+!/.gitignore
+!/README.md
+!/devices/
+/devices/*
+!/devices/README.md
+!/adapters/
+/adapters/*
+!/adapters/README.md
+!/adapters/pc-power/
+/adapters/pc-power/*
+!/adapters/pc-power/adapter.json
+!/adapters/pc-power/adapter.py
+!/adapters/pc-power/adapter_test.py
+!/adapters/pc-power/requirements.lock
+!/docs/
+/docs/*
+!/docs/README.md

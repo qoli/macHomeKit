@@ -11,8 +11,13 @@ HA keeps its existing venv, authorization and worker.
 
 ## Author a package
 
+Keep household adapter code and dependencies under `env/adapters/`, device
+definitions under `env/devices/`, and protocol/development/deployment notes under
+`env/docs/`. See the [household environment](../env/README.md) for organization
+and Git publication rules. The SDK and JSON-lines host remain framework code.
+
 ```text
-adapters/example/
+env/adapters/example/
   adapter.json
   adapter.py
   requirements.lock
@@ -108,7 +113,7 @@ environment. Recreate venvs on the target host; do not copy them between Macs.
 
 ```sh
 # Check manifest, declared files and deterministic revision; no code execution.
-macHomeKit adapters validate --dir /path/to/adapter
+macHomeKit adapters validate --dir ./env/adapters/example
 
 # Run locally on the target host (through SSH when operating remotely).
 macHomeKit adapters install --dir /path/to/adapter --data /path/to/App-data
@@ -127,7 +132,7 @@ revision. Existing installed revisions retain their own SDK and venv.
 
 ## Bind one physical device
 
-Each file under `devices/<provider>/` remains one physical `DeviceDefinition`.
+Each file under `env/devices/<provider>/` remains one physical `DeviceDefinition`.
 The directory is the complete desired collection, including HA devices.
 
 ```json
@@ -172,8 +177,8 @@ for these derived, typed readings. Existing HA sources retain their original
 bindings and implicit HA source format unchanged.
 
 ```sh
-macHomeKit devices validate --dir /complete/device-sources --server "$homekit_server"
-macHomeKit devices apply --dir /complete/device-sources --server "$homekit_server"
+macHomeKit devices validate --dir ./env/devices --server "$homekit_server"
+macHomeKit devices apply --dir ./env/devices --server "$homekit_server"
 macHomeKit adapters status --server "$homekit_server"
 macHomeKit adapters restart --device desk-relay --server "$homekit_server"
 ```
@@ -229,8 +234,9 @@ correcting the pinned library's `int32` spelling without changing device IDs.
 Plain switches return their current source value after a write using HAP's
 write-response property. A request alone does not become the displayed state.
 
-The `adapters/pc-power` package is a real Windows PC example. It uses WOL and
-identity-checked SSH through AsyncSSH. Under its explicitly approved policy,
+The [`env/adapters/pc-power`](../env/adapters/pc-power/adapter.py) package is a
+real Windows PC adapter, still in use and also published as an example. It uses
+WOL and identity-checked SSH through AsyncSSH. Under its explicitly approved policy,
 successful SSH shutdown infers off; read failures retain the preceding state,
 and WOL waits for a real SSH on reading before changing the value. The retained
 state is private, bound to the physical MAC and preserved across worker/revision
@@ -245,4 +251,4 @@ authorization, host-key, identity and shutdown errors.
 Automated acceptance covers an independently installed dependency, a real Python
 process controlling a local HTTP fixture, non-optimistic writes, ordered events,
 crash isolation and explicit restart. Physical Apple Home acceptance remains a
-separate deployment step with installation records under `Private/`.
+separate deployment step with installation records under `env/docs/`.

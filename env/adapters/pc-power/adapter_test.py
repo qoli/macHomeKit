@@ -7,7 +7,7 @@ import types
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'internal/adapters/python'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'internal/adapters/python'))
 
 fake_ssh = types.ModuleType('asyncssh')
 fake_ssh.PermissionDenied = type('PermissionDenied', (Exception,), {})

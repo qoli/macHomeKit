@@ -5,32 +5,41 @@ device adapters, projecting typed logical devices through one Go Device Protocol
 to Web controls and HomeKit. Read `docs/python-adapters.md` for the script SDK,
 revision-pinned package/dependency deployment and native binding format.
 
-Read `README.md`, `devices/README.md`, and `git status` before changing the project.
-When present, `Private/operations.md` and `Private/docs/` contain this installation's
-connection details, device investigations, deployment procedure and acceptance
-records. Keep that information private.
+Read `README.md`, `env/README.md`, `env/devices/README.md`, and `git status` before
+changing the project. When present, `env/docs/operations.md` and other files in
+`env/docs/` contain this installation's connection details, device investigations,
+deployment procedure and acceptance records. Keep that information private.
 
 ## Source and runtime ownership
 
 - Work in the current checkout and branch. Do not create or switch branches or
   worktrees, merge, push, or rewrite history without explicit authorization.
+- Keep the household environment under `env/`: device definitions in
+  `env/devices/`, custom Python packages in `env/adapters/`, and protocol,
+  development, deployment and acceptance notes in `env/docs/`. The existing
+  `env/adapters/pc-power/` package is also a public example, still used by this
+  installation.
 - Maintain one `DeviceDefinition` JSON object per physical device under
-  `devices/<provider>/`. Preserve existing logical device IDs, service IDs,
+  `env/devices/<provider>/`. Preserve existing logical device IDs, service IDs,
   input IDs/identifiers and explicit HA registry identities. File paths do not
   define accessory identity.
-- `devices/.gitignore` controls which JSON sources are published. JSON is private
-  by default; add explicit exceptions only for reviewed sources. The assembler
-  includes every JSON source, even ignored files. Do not put report JSON in the
-  source directory or remove local sources to prepare a public release.
+- `env/.gitignore` keeps household content private by default and publishes only
+  directory guides and the existing PC adapter. Add explicit exceptions only
+  for reviewed sources. The assembler includes every device JSON source, even
+  ignored files. Do not put report JSON in `env/devices/` or remove local sources
+  to prepare a public release.
 - Validate the entire source directory with `devices validate --dir PATH`, review
   added/modified/removed IDs, then explicitly apply with `devices apply --dir PATH`.
-  A directory is a complete desired collection. Keep candidates under `Private/`
-  when investigating changes; do not retain a generated root `devices.json`.
+  A directory is a complete desired collection. Keep candidates outside
+  `env/devices/`, for example under ignored `env/reports/`, when investigating
+  changes; do not retain a generated root `devices.json`.
 - The iMac's App data directory owns the generated active `devices.json`.
   `--file PATH` is retained for explicit collection imports. The generated file
   is not embedded in the App bundle and is not an independently edited source.
 - Keep credentials, OAuth URLs/codes, raw inventory, reports, logs, backups and
-  physical acceptance records out of Git. Store local investigations in `Private/`.
+  physical acceptance records out of Git. Store household notes in `env/docs/`
+  and investigation evidence in ignored `env/reports/`. Historical evidence and
+  repository maintenance records can remain under ignored `Private/`.
   Do not replace the runtime's private HA, HomeKit or independent-accessory stores.
 
 ## Minimal HomeKit exposure
@@ -85,7 +94,7 @@ Bonjour or passing unit tests alone is not completion.
    failure; diagnose it and explicitly restart publication rather than hiding the
    failure with automatic retries, source substitution or rollback.
 7. Verify the original and new devices in Apple Home as appropriate. Record real
-   observations and reversible controls in `Private/`, preserve original state,
+   observations and reversible controls in `env/docs/`, preserve original state,
    and distinguish untested functions from verified ones. Read the device-control
    skill before using physical Home UI.
 
@@ -104,10 +113,11 @@ go vet ./...
 python3.14 -m unittest discover -s internal/runtime -p '*_test.py'
 python3 -m unittest discover -s tools -p '*_test.py'
 python3.14 -m unittest discover -s internal/adapters -p '*_test.py'
-python3.14 -m unittest discover -s adapters/pc-power -p '*_test.py'
+python3.14 -m unittest discover -s env/adapters/pc-power -p '*_test.py'
 zsh scripts/package.sh
 ```
 
+Run affected private adapters' tests as described in their package or `env/docs/`.
 Use gofmt for Go changes. Document-only changes require content/diff checks and
 do not authorize device operations. Do not change pinned versions or global
 tools to bypass a failure. Do not add arbitrary limits or checks without a real

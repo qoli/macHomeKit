@@ -18,22 +18,42 @@ The worker loads Xiaomi Home and LG webOS with their required dependencies and
 scoped discovery. This does not implement Supervisor/add-ons or general HACS
 compatibility.
 
+Independent adapters can use device SDKs or signed native helpers. The existing
+[Windows PC WOL/SSH adapter](env/adapters/pc-power/adapter.py) remains in use and
+is published as an example.
+
 Coding agents can add device SDKs and scripts through the
 [Python adapter workflow](docs/python-adapters.md). Each adapter revision has
 its own venv and each device has its own worker; HA retains its existing runtime.
 
+## Household environment
+
+Keep each household's device definitions, custom Python adapters and notes
+together under [`env/`](env/README.md):
+
+```text
+env/
+  devices/     # Per-device definitions, grouped by provider
+  adapters/    # Custom Python packages and dependency declarations
+  docs/        # Protocol, development, deployment and acceptance records
+```
+
+`env/.gitignore` keeps household content private by default. Directory guides
+and the existing `env/adapters/pc-power` example are public. Framework code and
+the shared SDK remain under `internal/`; general documentation stays in `docs/`.
+
 ## Device sources
 
-Maintain one JSON object per physical device under `devices/<provider>/`.
-See [Device sources](devices/README.md) for the format and publication rules.
+Maintain one JSON object per physical device under `env/devices/<provider>/`.
+See [Device sources](env/devices/README.md) for the format and publication rules.
 The CLI assembles the complete directory in memory; the target App persists the
 active generated `devices.json` in its data directory. There is no maintained
 combined definition in this repository or in the signed App bundle.
 
 ```sh
 # Set homekit_server to the running installation's address.
-go run ./cmd/macHomeKit devices validate --dir ./devices --server "$homekit_server"
-go run ./cmd/macHomeKit devices apply --dir ./devices --server "$homekit_server"
+go run ./cmd/macHomeKit devices validate --dir ./env/devices --server "$homekit_server"
+go run ./cmd/macHomeKit devices apply --dir ./env/devices --server "$homekit_server"
 ```
 
 Validate resolves actual HA registry identities, capabilities and registered
@@ -45,9 +65,10 @@ sources; it cannot inject arbitrary HA actions, Python or HAP characteristics.
 
 A directory is the entire desired collection. Review removals before applying.
 The assembler reads all JSON files recursively, including files ignored by Git.
-`devices/.gitignore` keeps actual installation bindings private by default and
-supports explicit exceptions for reviewed sources. Reports, inventory exports,
-candidates and investigation notes belong under the ignored `Private/` directory.
+`env/.gitignore` keeps actual installation bindings private by default and
+supports explicit exceptions for reviewed sources. Device and adapter notes
+belong under `env/docs/`; reports, inventory exports and candidates can go under
+the ignored `env/reports/`, outside the device source collection.
 An empty or missing source directory fails explicitly. `--file PATH` remains an
 explicit collection-import option.
 
@@ -113,7 +134,7 @@ Stop the user LaunchAgent with SIGTERM and wait for `not running` before updatin
 the App, then kickstart it. Do not replace a running executable or persistent
 pairing state. The menu bar controls service lifecycle; quitting the menu App
 leaves the service running. Installation-specific connection details, deployment
-history and real Apple Home acceptance live locally under `Private/`.
+history and real Apple Home acceptance live locally under `env/docs/`.
 
 ## Verification
 
@@ -124,13 +145,15 @@ node --test internal/web/console.test.mjs
 python3.14 -m unittest discover -s internal/runtime -p '*_test.py'
 python3 -m unittest discover -s tools -p '*_test.py'
 python3.14 -m unittest discover -s internal/adapters -p '*_test.py'
-python3.14 -m unittest discover -s adapters/pc-power -p '*_test.py'
+python3.14 -m unittest discover -s env/adapters/pc-power -p '*_test.py'
 zsh scripts/package.sh
 ```
 
 Tests cover source assembly, stable identities, per-capability failures,
 non-optimistic commands, HAP publication, configuration lifecycle and worker
-logging. Physical Apple Home acceptance is separate from automated checks.
+logging. Run each private adapter's tests when changing it, using its instructions
+under `env/docs/` or its package README. Physical Apple Home acceptance is
+separate from automated checks.
 
 ## License
 
