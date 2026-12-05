@@ -37,6 +37,16 @@ env/adapters/example/
 assets with relative paths. Package files must stay inside that source directory.
 Keep physical addresses, credentials, SSH keys, inventories and logs outside it.
 
+Packages that include a native helper may declare an optional `executables`
+array. Each entry must also be in `files`. Installation gives only those assets
+owner execute permission (0700); all other package files remain 0600. The
+declaration and binary contents participate in the pinned revision. Loading an
+installed revision checks that its declared helpers remain executable. For a
+macOS App, include its signed executable, Info.plist and CodeResources in
+`files`; build the complete package before validate/install. Keep helper build
+instructions with the adapter's documentation under `env/docs/` or its package
+README.
+
 Export an `Adapter` class using the framework-owned `mac_homekit` SDK:
 
 ```python

@@ -28,6 +28,7 @@ type Manifest struct {
 	Entrypoint    string   `json:"entrypoint"`
 	Requirements  string   `json:"requirements"`
 	Files         []string `json:"files"`
+	Executables   []string `json:"executables,omitempty"`
 }
 type Package struct {
 	Manifest Manifest `json:"manifest"`
@@ -101,6 +102,22 @@ func readPackage(dir string, bundledSDK bool) (Package, error) {
 	}
 	if !seen[m.Entrypoint] || filepath.Ext(m.Entrypoint) != ".py" || !seen[m.Requirements] {
 		return p, fmt.Errorf("entrypoint (.py) and requirements lock must be declared in files")
+	}
+	executables := map[string]bool{}
+	for _, name := range m.Executables {
+		if !seen[name] || executables[name] {
+			return p, fmt.Errorf("executable %q must be a unique declared package file", name)
+		}
+		executables[name] = true
+		if !bundledSDK {
+			info, err := os.Stat(filepath.Join(dir, name))
+			if err != nil {
+				return p, err
+			}
+			if info.Mode().Perm()&0100 == 0 {
+				return p, fmt.Errorf("installed executable %q is not executable by its owner", name)
+			}
+		}
 	}
 	p.files["adapter.json"], err = json.Marshal(m)
 	if err != nil {
@@ -195,7 +212,17 @@ func (i Installer) Install(ctx context.Context, source string, out io.Writer) (I
 		} else if err != nil && !os.IsNotExist(err) {
 			return installed, err
 		}
-		if err = os.WriteFile(path, content, 0600); err != nil {
+		mode := os.FileMode(0600)
+		for _, executable := range p.Manifest.Executables {
+			if name == executable {
+				mode = 0700
+				break
+			}
+		}
+		if err = os.WriteFile(path, content, mode); err != nil {
+			return installed, err
+		}
+		if err = os.Chmod(path, mode); err != nil {
 			return installed, err
 		}
 	}
