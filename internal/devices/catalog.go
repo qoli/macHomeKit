@@ -19,6 +19,7 @@ type Profile struct {
 // executable transforms, HA service names, or arbitrary HAP characteristics.
 func Profiles() []Profile {
 	return []Profile{
+		{ID: "air_purifier.v1", PrimaryBinding: "power", OptionalBindings: []string{}, Features: []string{"speed", "automatic"}, Capabilities: []string{"power", "speed?", "automatic?"}, HomeKitServices: []string{"AirPurifier"}},
 		{ID: "television.v1", PrimaryBinding: "media_player", OptionalBindings: []string{}, Features: []string{"volume", "volume_set", "mute", "volume_step", "source", "remote", "wake"}, Capabilities: []string{"power", "power_off", "volume?", "mute?", "volume_step?", "source?", "remote_key?", "power_on?"}, HomeKitServices: []string{"Television (accessory mode)", "InputSource?", "TelevisionSpeaker?"}},
 		{ID: "fan.v1", PrimaryBinding: "fan", OptionalBindings: []string{"temperature", "humidity", "controls_locked"}, Features: []string{"speed", "oscillation"}, Capabilities: []string{"power", "speed?", "oscillation?", "temperature?", "humidity?", "controls_locked?"}, HomeKitServices: []string{"FanV2", "TemperatureSensor?", "HumiditySensor?"}},
 		{ID: "climate.v1", PrimaryBinding: "climate", OptionalBindings: []string{"temperature", "humidity"}, Features: []string{}, Capabilities: []string{"power", "mode", "target_temperature", "temperature", "activity", "humidity?"}, HomeKitServices: []string{"Thermostat", "HumiditySensor?"}},

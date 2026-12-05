@@ -2,6 +2,7 @@
 // that contract, never HA entity names or a separate list of expected controls.
 const kinds = new Set(['boolean', 'number', 'enum', 'action', 'enum_action', 'event']);
 const types = {
+  'air_purifier.v1': ['空氣清淨機', '◍'],
   'fan.v1': ['風扇', '❋'], 'climate.v1': ['空調', '❄'],
   'television.v1': ['電視', '▣'], 'switch.v1': ['開關', '⏻'],
   light: ['燈光', '☼'], outlet: ['插座', '⏻'], switch: ['開關', '⏻'],

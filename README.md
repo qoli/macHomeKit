@@ -12,7 +12,7 @@ features are not rendered. Waiting button events, unavailable readings and
 approved inferred values are distinct; original source errors remain available
 in each card's state details.
 
-Supported profiles include `fan.v1`, `climate.v1`, `switch.v1`, `television.v1`
+Supported profiles include `air_purifier.v1` (Python), `fan.v1`, `climate.v1`, `switch.v1`, `television.v1`
 and composed `accessory.v1` services for lights, outlets, sensors and buttons.
 The worker loads Xiaomi Home and LG webOS with their required dependencies and
 scoped discovery. This does not implement Supervisor/add-ons or general HACS

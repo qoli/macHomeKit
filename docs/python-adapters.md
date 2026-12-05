@@ -172,10 +172,16 @@ Python profile bindings use capability names rather than HA registry IDs:
 | Profile | Required bindings | Optional/requested bindings |
 | --- | --- | --- |
 | `switch.v1` | `power` | — |
+| `air_purifier.v1` | `power` | Features `speed` (%) and `automatic` (boolean) select the corresponding bindings. |
 | `fan.v1` | `power` | `speed`, `oscillation` selected by features; `temperature`, `humidity`, `controls_locked` |
 | `climate.v1` | `power`, `mode`, `target_temperature`, `temperature`, `activity` | `humidity` |
 | `television.v1` | `power`, `power_off` | Features select volume/mute/relative volume/source/remote/wake bindings, matching existing profile names. |
 | `accessory.v1` | No root bindings; at least one service | Supported composed services below. |
+
+When a HomeKit transaction requests both purifier power-on and a target mode,
+power runs first, then the requested mode. This prevents a device's power-on
+preset from replacing that mode. Each command runs once; only source observations
+update the published state.
 
 Composed services retain stable IDs/names and use `bindings.<role>.capability`:
 `switch`/`outlet`/`light` bind `value` for power; `outlet` also binds a real

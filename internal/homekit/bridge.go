@@ -494,6 +494,37 @@ func buildAccessory(protocol devices.Protocol, snapshot devices.Snapshot, serial
 		return n == 1, nil
 	}
 	switch snapshot.Profile {
+	case "air_purifier.v1":
+		a = accessory.New(info, accessory.TypeAirPurifier)
+		purifier := service.NewAirPurifier()
+		purifier.Primary = true
+		a.AddS(purifier.S)
+		services = []namedService{{"information", a.Info.S}, {"primary", purifier.S}}
+		bind(purifier.Active.C, "power", boolToInt, intToBool)
+		bind(purifier.CurrentAirPurifierState.C, "power", func(v any) (any, error) {
+			n, err := boolToInt(v)
+			if err != nil {
+				return nil, err
+			}
+			if n == 1 {
+				return characteristic.CurrentAirPurifierStatePurifyingAir, nil
+			}
+			return characteristic.CurrentAirPurifierStateInactive, nil
+		}, nil)
+		if _, ok := snapshot.Capability("automatic"); ok {
+			bind(purifier.TargetAirPurifierState.C, "automatic", boolToInt, intToBool)
+		} else {
+			// A manual-only purifier has one supported target mode. This is
+			// configuration metadata, like a non-chargeable battery's charging mode.
+			purifier.TargetAirPurifierState.ValidVals = []int{0}
+			purifier.TargetAirPurifierState.MaxVal = 0
+			purifier.TargetAirPurifierState.SetValue(0)
+		}
+		if _, ok := snapshot.Capability("speed"); ok {
+			speed := characteristic.NewRotationSpeed()
+			purifier.AddC(speed.C)
+			bind(speed.C, "speed", identity, identity)
+		}
 	case "fan.v1":
 		a = accessory.New(info, accessory.TypeFan)
 		fan := service.NewFanV2()

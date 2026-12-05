@@ -122,6 +122,7 @@
         },
         "profile": {
           "enum": [
+            "air_purifier.v1",
             "fan.v1",
             "climate.v1",
             "switch.v1",
@@ -184,6 +185,23 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "air_purifier.v1"
+              }
+            },
+            "required": [
+              "profile"
+            ]
+          },
+          "then": {
+            "required": [
+              "source"
+            ]
+          }
+        },
         {
           "if": {
             "required": [

@@ -244,6 +244,16 @@ func nativeProfileRoles(d DeviceDefinition) map[string]nativeRole {
 	switch d.Profile {
 	case "switch.v1":
 		m["power"] = nrole("boolean", true)
+	case "air_purifier.v1":
+		m["power"] = nrole("boolean", true)
+		for _, f := range d.Features {
+			switch f {
+			case "speed":
+				m["speed"] = numberRole("%", true, ptr(0), ptr(100))
+			case "automatic":
+				m["automatic"] = nrole("boolean", true)
+			}
+		}
 	case "fan.v1":
 		m["power"] = nrole("boolean", true)
 		optional("temperature", numberRole("°C", false, nil, nil))

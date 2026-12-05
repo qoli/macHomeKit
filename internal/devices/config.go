@@ -62,7 +62,7 @@ func (d Definition) Validate() error {
 		}
 		features := map[string]bool{}
 		for _, feature := range dev.Features {
-			valid := dev.Profile == "fan.v1" && (feature == "speed" || feature == "oscillation") || dev.Profile == "television.v1" && televisionFeatures[feature]
+			valid := dev.Profile == "fan.v1" && (feature == "speed" || feature == "oscillation") || dev.Profile == "air_purifier.v1" && (feature == "speed" || feature == "automatic") || dev.Profile == "television.v1" && televisionFeatures[feature]
 			if !valid || features[feature] {
 				return failure("invalid_definition", "%s: unsupported or duplicate feature %q", dev.ID, feature)
 			}
@@ -73,6 +73,9 @@ func (d Definition) Validate() error {
 				return failure("invalid_definition", "%s: %v", dev.ID, err)
 			}
 			continue
+		}
+		if dev.Profile == "air_purifier.v1" {
+			return failure("invalid_definition", "%s: air_purifier.v1 requires a Python source", dev.ID)
 		}
 		if _, ok := dev.Bindings[primary]; primary != "" && !ok {
 			return failure("invalid_definition", "%s: binding %q is required", dev.ID, primary)
@@ -108,6 +111,8 @@ func (d Definition) Validate() error {
 
 func profileRoles(profile string) (string, map[string]bool, bool) {
 	switch profile {
+	case "air_purifier.v1":
+		return "", map[string]bool{}, true
 	case "fan.v1":
 		return "fan", map[string]bool{"fan": true, "temperature": true, "humidity": true, "controls_locked": true}, true
 	case "climate.v1":

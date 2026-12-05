@@ -11,6 +11,14 @@ import (
 	"github.com/brutella/hap/characteristic"
 )
 
+type characteristicWrite struct {
+	AID      uint64 `json:"aid"`
+	IID      uint64 `json:"iid"`
+	Value    any    `json:"value"`
+	Events   *bool  `json:"ev"`
+	Response *bool  `json:"r"`
+}
+
 // hap v0.0.35 updates its cache and broadcasts a requested value immediately
 // after a successful write. Device commands acknowledge acceptance; only
 // source observations may change these characteristics. Override PUT through HAP's
@@ -45,18 +53,13 @@ func observedWriteHandler(authorized func(*http.Request) bool, chars map[[2]uint
 			return
 		}
 		var request struct {
-			Characteristics []struct {
-				AID      uint64 `json:"aid"`
-				IID      uint64 `json:"iid"`
-				Value    any    `json:"value"`
-				Events   *bool  `json:"ev"`
-				Response *bool  `json:"r"`
-			} `json:"characteristics"`
+			Characteristics []characteristicWrite `json:"characteristics"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			hap.JsonError(w, hap.JsonStatusInvalidValueInRequest)
 			return
 		}
+		purifierPowerBeforeMode(request.Characteristics, chars)
 		var result []map[string]any
 		for _, item := range request.Characteristics {
 			entry := map[string]any{"aid": item.AID, "iid": item.IID}
@@ -111,6 +114,29 @@ func observedWriteHandler(authorized func(*http.Request) bool, chars map[[2]uint
 		}
 		w.WriteHeader(http.StatusMultiStatus)
 		json.NewEncoder(w).Encode(map[string]any{"characteristics": result})
+	}
+}
+
+// A purifier power-on can select a hardware preset. When Home requests both
+// Active=1 and a target mode in one transaction, apply power first so that the
+// requested mode survives that preset. This neither adds nor repeats a command;
+// observations still come exclusively from the source.
+func purifierPowerBeforeMode(items []characteristicWrite, chars map[[2]uint64]*characteristic.C) {
+	for i, item := range items {
+		c := chars[[2]uint64{item.AID, item.IID}]
+		if c == nil || c.Type != characteristic.TypeTargetAirPurifierState || item.Value == nil {
+			continue
+		}
+		for j := i + 1; j < len(items); j++ {
+			power := items[j]
+			p := chars[[2]uint64{power.AID, power.IID}]
+			if power.AID == item.AID && p != nil && p.Type == characteristic.TypeActive && power.Value == float64(1) {
+				copy(items[i+1:j+1], items[i:j])
+				items[i] = power
+				log.Printf("HomeKit purifier batch applies power before target mode aid=%d", item.AID)
+				break
+			}
+		}
 	}
 }
 
