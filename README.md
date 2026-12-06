@@ -125,6 +125,13 @@ mode with independent stores and explicit ports; ordinary devices use the bridge
 No validation, startup or command acknowledgement fabricates an observation.
 Explicitly user-approved device inferences are marked `inferred` and shown as
 such in Web controls; they remain separate from fresh physical observations.
+The optional webOS TV feature `power_off_when_unreachable` infers only power off
+after an actual network connection failure. It retains the error and probe time;
+TLS, authorization and HA runtime failures remain unavailable. This policy also
+treats a TV network outage as off and must be explicitly chosen per device.
+Optional `hdmi_arc_off_with_tv` also infers ARC inactive while the TV is off,
+using observed TV power or the separately approved unreachable-power policy.
+When the TV is on, ARC always uses its actual sound-output observation.
 
 Web administration listens on `0.0.0.0:18124`; private HA HTTP stays on
 `127.0.0.1:18123`. Port 8123 proxies only Xiaomi OAuth webhooks. Host/origin checks,
