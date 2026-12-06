@@ -209,3 +209,58 @@ func TestTelevisionHDMIARCAddsObservedSwitchWithoutChangingExistingIIDs(t *testi
 		t.Fatal("unavailable output became off")
 	}
 }
+
+func TestTelevisionInferredOffUsesPowerWithoutFabricatingSecondaryValues(t *testing.T) {
+	p := &fakeProtocol{snapshot: devices.Snapshot{ID: "lg", Name: "LG C3", Profile: "television.v1", Inputs: []devices.TelevisionInput{{ID: "hdmi3", Identifier: 3, Name: "PC", Source: "PC", Type: "hdmi"}}, Capabilities: []devices.Value{
+		{Capability: devices.Capability{ID: "power", Kind: "boolean"}, Available: true, Value: false, Inferred: true, Error: "connection timeout"},
+		{Capability: devices.Capability{ID: "power_off", Kind: "action", Writable: true}},
+		{Capability: devices.Capability{ID: "source", Kind: "enum", Writable: true}},
+		{Capability: devices.Capability{ID: "hdmi_arc", Kind: "boolean", Writable: true}},
+	}}}
+	_, _, bindings, err := buildAccessory(p, p.snapshot, "lg-stable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, binding := range bindings {
+		v, status := binding.characteristic.ValueRequest(nil)
+		if binding.capability == "power" {
+			if status != 0 || v != 0 {
+				t.Fatalf("marked off was not readable by HomeKit: %v, %d", v, status)
+			}
+			p.snapshot.Capabilities[0].Available = false
+			if _, status = binding.characteristic.ValueRequest(nil); status == 0 {
+				t.Fatal("HA failure retained a readable power value")
+			}
+			p.snapshot.Capabilities[0].Available = true
+		} else if status == 0 {
+			t.Fatalf("missing secondary reading was fabricated: %s", binding.capability)
+		}
+	}
+	if len(p.commands) != 0 {
+		t.Fatal("publication controlled the television")
+	}
+}
+
+func TestTelevisionAndDependentARCExposeTheirApprovedOffValuesTogether(t *testing.T) {
+	p := &fakeProtocol{snapshot: devices.Snapshot{ID: "lg", Name: "LG C3", Profile: "television.v1", Capabilities: []devices.Value{
+		{Capability: devices.Capability{ID: "power", Kind: "boolean"}, Available: true, Value: false, Inferred: true, Error: "connection timeout"},
+		{Capability: devices.Capability{ID: "power_off", Kind: "action", Writable: true}},
+		{Capability: devices.Capability{ID: "hdmi_arc", Kind: "boolean", Writable: true}, Available: true, Value: false, Inferred: true, Error: "connection timeout"},
+	}}}
+	a, _, bindings, err := buildAccessory(p, p.snapshot, "lg-stable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Ss) != 3 || a.Ss[1].Type != service.TypeTelevision || a.Ss[2].Type != service.TypeSwitch {
+		t.Fatal("dependent ARC changed existing accessory topology")
+	}
+	for _, binding := range bindings {
+		v, status := binding.characteristic.ValueRequest(nil)
+		if status != 0 || binding.capability == "power" && v != 0 || binding.capability == "hdmi_arc" && v != false {
+			t.Fatalf("approved off was not readable: %s = %v, status %d", binding.capability, v, status)
+		}
+	}
+	if len(p.commands) != 0 {
+		t.Fatal("displaying dependent off values sent a command")
+	}
+}
