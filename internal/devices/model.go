@@ -102,10 +102,12 @@ type Binding struct {
 }
 
 type Entity struct {
-	ID         string         `json:"entity_id"`
-	State      string         `json:"state"`
-	Attributes map[string]any `json:"attributes"`
-	UpdatedAt  string         `json:"last_updated"`
+	ID              string         `json:"entity_id"`
+	State           string         `json:"state"`
+	Attributes      map[string]any `json:"attributes"`
+	UpdatedAt       string         `json:"last_updated"`
+	SourceError     string         `json:"source_error,omitempty"`
+	SourceErrorCode string         `json:"source_error_code,omitempty"`
 }
 
 type RegistryEntity struct {

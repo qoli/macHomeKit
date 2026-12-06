@@ -185,7 +185,7 @@ func (d *haResolved) Values() []Value {
 		value := Value{Capability: binding.spec}
 		entity, ok := h.entities[binding.readID]
 		writeEntity, writeExists := h.entities[binding.writeID]
-		value.CanWrite = ready && binding.write != nil && writeExists && writableSource(writeEntity)
+		value.CanWrite = ready && binding.write != nil && writeExists && writeEntity.SourceError == "" && writableSource(writeEntity)
 		if value.CanWrite && binding.canWrite != nil {
 			value.CanWrite = binding.canWrite(writeEntity)
 		}
@@ -194,6 +194,9 @@ func (d *haResolved) Values() []Value {
 			value.Error = "HA runtime is not ready"
 		case !ok:
 			value.Error = "source entity is missing: " + binding.readID
+		case entity.SourceError != "":
+			value.Error = entity.SourceError
+			value.ErrorCode = entity.SourceErrorCode
 		case entity.State == "unknown" && binding.spec.Kind == "event":
 			value.Error = "尚未接收到按鍵事件"
 			value.ErrorCode = "awaiting_event"
@@ -231,7 +234,7 @@ func (d *haResolved) Execute(ctx context.Context, command Command) error {
 		h.mu.RLock()
 		entity, ok := h.entities[b.writeID]
 		h.mu.RUnlock()
-		if !ok || !writableSource(entity) || b.canWrite != nil && !b.canWrite(entity) {
+		if !ok || entity.SourceError != "" || !writableSource(entity) || b.canWrite != nil && !b.canWrite(entity) {
 			return failure("source_unavailable", "%s/%s control source is unavailable", d.compiled.definition.ID, command.Capability)
 		}
 		action, err := b.write(entity, command.Value)
