@@ -405,7 +405,9 @@
                           "remote",
                           "wake",
                           "volume_set",
-                          "hdmi_arc"
+                          "hdmi_arc",
+                          "power_off_when_unreachable",
+                          "hdmi_arc_off_with_tv"
                         ]
                       }
                     },

@@ -90,6 +90,97 @@ func TestTelevisionColdStartUnavailableDoesNotBreakOtherDevices(t *testing.T) {
 	}
 }
 
+func TestTelevisionApprovedUnreachablePolicyOnlyInfersPower(t *testing.T) {
+	b, d := televisionFixture()
+	d.Devices[0].Features = append(d.Devices[0].Features, "power_off_when_unreachable")
+	r, set := activated(t, b, d)
+	read := func() Snapshot {
+		s, err := set.Get("lg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	e := b.inventory.Entities[0]
+	e.SourceError, e.SourceErrorCode = "Pinned WSS connection failed: TimeoutError", "webos_unreachable"
+	e.UpdatedAt = "2026-12-06T03:00:00Z"
+	for _, state := range []string{"unavailable", "off"} {
+		e.State = state
+		r.Update(e)
+		for _, v := range read().Capabilities {
+			if v.ID == "power" {
+				if !v.Available || !v.Inferred || v.Value != false || v.Error != e.SourceError || v.ErrorCode != e.SourceErrorCode || v.UpdatedAt != e.UpdatedAt || v.CanWrite {
+					t.Fatalf("connection failure did not produce marked off: %+v", v)
+				}
+			} else if v.Available || v.Inferred || v.CanWrite || v.Value != nil {
+				t.Fatalf("unreachable policy fabricated another capability: %+v", v)
+			}
+		}
+		_, err := set.Execute(context.Background(), "lg", Command{"source", "PC"})
+		code(t, err, "source_unavailable")
+	}
+	for _, code := range []string{"webos_connection_error", "auth_failed", ""} {
+		e.SourceErrorCode = code
+		r.Update(e)
+		v, _ := read().Capability("power")
+		if v.Available || v.Inferred || v.Value != nil || v.Error != e.SourceError {
+			t.Fatalf("non-network error became off: %+v", v)
+		}
+	}
+	e.SourceErrorCode = "webos_unreachable"
+	e.State = "unknown"
+	r.Update(e)
+	if v, _ := read().Capability("power"); v.Available || v.Inferred {
+		t.Fatal("unknown state became off")
+	}
+	e.State, e.SourceError, e.SourceErrorCode = "on", "", ""
+	r.Update(e)
+	if v, _ := read().Capability("power"); !v.Available || v.Inferred || v.Value != true || v.Error != "" {
+		t.Fatalf("fresh on observation did not replace inference: %+v", v)
+	}
+	e.State = "off"
+	r.Update(e)
+	if v, _ := read().Capability("power"); !v.Available || v.Inferred || v.Value != false {
+		t.Fatal("real off observation was marked inferred")
+	}
+	e.State, e.SourceError, e.SourceErrorCode = "unavailable", "connection timeout", "webos_unreachable"
+	r.Update(e)
+	b.ready = false
+	if v, _ := read().Capability("power"); v.Available || v.Inferred || v.Value != nil {
+		t.Fatal("stopped HA became off")
+	}
+	b.ready = true
+	r.Remove(e.ID)
+	if v, _ := read().Capability("power"); v.Available || v.Inferred || v.Value != nil {
+		t.Fatal("missing entity became off")
+	}
+	if len(b.actions) != 0 {
+		t.Fatal("inference or rejected commands controlled the TV")
+	}
+}
+
+func TestTelevisionUnreachablePolicyRequiresOptInAndWebOSIdentity(t *testing.T) {
+	b, d := televisionFixture()
+	e := &b.inventory.Entities[0]
+	e.State, e.SourceError, e.SourceErrorCode = "unavailable", "connection timeout", "webos_unreachable"
+	_, set := activated(t, b, d)
+	s, _ := set.Get("lg")
+	if v, _ := s.Capability("power"); v.Available || v.Inferred || v.Value != nil {
+		t.Fatal("unapproved inference was enabled")
+	}
+	d.Devices[0].Features = []string{"power_off_when_unreachable"}
+	d.Devices[0].Inputs = nil
+	d.Devices[0].Bindings["media_player"] = Binding{EntityRef: EntityRef{EntityID: "media_player.lg"}}
+	b.inventory.Registry.Entities[0].Platform = "other"
+	if _, err := New(b).Prepare(context.Background(), d); err == nil {
+		t.Fatal("non-webOS provider accepted the inference policy")
+	}
+	d.Devices[0].Source = &SourceReference{Type: "python"}
+	if d.Validate() == nil {
+		t.Fatal("HA-only inference policy accepted a Python source")
+	}
+}
+
 func TestRegisteredTelevisionWithoutStateRemainsUnavailable(t *testing.T) {
 	b, d := televisionFixture()
 	b.inventory.Entities = nil
@@ -212,5 +303,89 @@ func TestTelevisionHDMIARCRequiresWebOSActionAndExplicitFeature(t *testing.T) {
 	d.Devices[0].Features = []string{"source", "hdmi_arc"}
 	if _, err := r.Prepare(context.Background(), d); err == nil || !strings.Contains(err.Error(), "hdmi_arc requires an identified webostv entity") {
 		t.Fatal("webOS sound output action bound to another provider or obscured", err)
+	}
+}
+
+func TestTelevisionHDMIARCApprovedDependencyFollowsTVOff(t *testing.T) {
+	b, d := televisionFixture()
+	d.Devices[0].Features = append(d.Devices[0].Features, "hdmi_arc", "power_off_when_unreachable", "hdmi_arc_off_with_tv")
+	b.inventory.Services["webostv"] = append(b.inventory.Services["webostv"], "select_sound_output")
+	b.inventory.Entities[0].Attributes["sound_output"] = "external_arc"
+	r, set := activated(t, b, d)
+	read := func(id string) Value {
+		s, _ := set.Get("lg")
+		v, _ := s.Capability(id)
+		return v
+	}
+	if v := read("hdmi_arc"); !v.Available || v.Inferred || v.Value != true {
+		t.Fatal("on TV did not retain actual ARC observation")
+	}
+	e := b.inventory.Entities[0]
+	e.State, e.UpdatedAt = "off", "2026-12-06T04:00:00Z"
+	r.Update(e)
+	if v := read("power"); !v.Available || v.Inferred || v.Value != false {
+		t.Fatal("observed TV off was not retained")
+	}
+	if v := read("hdmi_arc"); !v.Available || !v.Inferred || v.Value != false || v.Error != "TV is off" || v.CanWrite || v.UpdatedAt != e.UpdatedAt {
+		t.Fatalf("dependent ARC did not infer off from TV off: %+v", v)
+	}
+	e.State, e.SourceError, e.SourceErrorCode = "unavailable", "Pinned WSS connection failed: TimeoutError", "webos_unreachable"
+	r.Update(e)
+	for _, id := range []string{"power", "hdmi_arc"} {
+		if v := read(id); !v.Available || !v.Inferred || v.Value != false || v.Error != e.SourceError || v.ErrorCode != e.SourceErrorCode || v.CanWrite {
+			t.Fatalf("dependent %s did not follow approved off inference: %+v", id, v)
+		}
+	}
+	for _, id := range []string{"volume", "mute", "source", "remote_key"} {
+		if v := read(id); v.Available || v.Inferred || v.Value != nil || v.CanWrite {
+			t.Fatalf("TV dependency fabricated %s", id)
+		}
+	}
+	for _, state := range []string{"unavailable", "off", "unknown"} {
+		e.State, e.SourceErrorCode = state, "webos_connection_error"
+		r.Update(e)
+		if v := read("hdmi_arc"); v.Available || v.Inferred || v.Value != nil {
+			t.Fatal("transport/auth error became ARC off")
+		}
+	}
+	e.State, e.SourceError, e.SourceErrorCode = "on", "", ""
+	e.Attributes["sound_output"] = nil
+	r.Update(e)
+	if v := read("hdmi_arc"); v.Available || v.Inferred || v.Value != nil {
+		t.Fatal("missing output on a powered-on TV became off")
+	}
+	for _, output := range []string{"external_arc", "tv_speaker"} {
+		e.Attributes["sound_output"] = output
+		r.Update(e)
+		if v := read("hdmi_arc"); !v.Available || v.Inferred || v.Value != (output == "external_arc") || v.Error != "" {
+			t.Fatal("fresh output did not replace ARC inference")
+		}
+	}
+	e.State, e.SourceError, e.SourceErrorCode = "unavailable", "connection timeout", "webos_unreachable"
+	r.Update(e)
+	b.ready = false
+	if v := read("hdmi_arc"); v.Available || v.Inferred || v.Value != nil {
+		t.Fatal("stopped HA became ARC off")
+	}
+	if len(b.actions) != 0 {
+		t.Fatal("dependency policy controlled the television")
+	}
+}
+
+func TestTelevisionHDMIARCDependencyRequiresItsExplicitFeature(t *testing.T) {
+	b, d := televisionFixture()
+	d.Devices[0].Features = append(d.Devices[0].Features, "hdmi_arc_off_with_tv")
+	if d.Validate() == nil {
+		t.Fatal("ARC dependency accepted without ARC capability")
+	}
+	d.Devices[0].Features = append(d.Devices[0].Features, "hdmi_arc")
+	b.inventory.Services["webostv"] = append(b.inventory.Services["webostv"], "select_sound_output")
+	b.inventory.Entities[0].State = "unavailable"
+	e := &b.inventory.Entities[0]
+	e.SourceError, e.SourceErrorCode = "connection timeout", "webos_unreachable"
+	_, set := activated(t, b, d)
+	s, _ := set.Get("lg")
+	if v, _ := s.Capability("hdmi_arc"); v.Available || v.Inferred || v.Value != nil {
+		t.Fatal("ARC dependency enabled TV unreachable inference without power policy")
 	}
 }

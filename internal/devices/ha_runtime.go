@@ -9,13 +9,14 @@ import (
 )
 
 type haCapability struct {
-	spec            Capability
-	readID, writeID string
-	read            func(Entity) (any, error)
-	write           func(Entity, any) (Action, error)
-	canWrite        func(Entity) bool
-	eventValue      *int
-	eventType       string
+	spec             Capability
+	readID, writeID  string
+	read             func(Entity) (any, error)
+	write            func(Entity, any) (Action, error)
+	canWrite         func(Entity) bool
+	inferUnavailable func(Entity) (any, bool)
+	eventValue       *int
+	eventType        string
 }
 type haDevice struct {
 	definition   DeviceDefinition
@@ -210,6 +211,10 @@ func (d *haResolved) Values() []Value {
 				value.Value = observed
 				value.Available = true
 			}
+		}
+		if !value.Available && ready && ok && binding.inferUnavailable != nil {
+			value.Value, value.Inferred = binding.inferUnavailable(entity)
+			value.Available = value.Inferred
 		}
 		value.UpdatedAt = entity.UpdatedAt
 		out = append(out, value)

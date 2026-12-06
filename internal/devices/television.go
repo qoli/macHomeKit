@@ -2,7 +2,7 @@ package devices
 
 import "fmt"
 
-var televisionFeatures = map[string]bool{"volume": true, "volume_set": true, "mute": true, "volume_step": true, "source": true, "remote": true, "wake": true, "hdmi_arc": true}
+var televisionFeatures = map[string]bool{"volume": true, "volume_set": true, "mute": true, "volume_step": true, "source": true, "remote": true, "wake": true, "hdmi_arc": true, "power_off_when_unreachable": true, "hdmi_arc_off_with_tv": true}
 
 // Values from the pinned HA MediaPlayerEntityFeature. Commands recheck the
 // current feature flags, because changing a TV's audio output changes support.
@@ -50,6 +50,12 @@ func validateTelevision(def DeviceDefinition) error {
 	if volumeSet && !volume {
 		return fmt.Errorf("volume_set requires the volume feature")
 	}
+	if (contains(def.Features, "power_off_when_unreachable") || contains(def.Features, "hdmi_arc_off_with_tv")) && def.SourceType() != "ha" {
+		return fmt.Errorf("TV off inference requires an HA webostv source")
+	}
+	if contains(def.Features, "hdmi_arc_off_with_tv") && !contains(def.Features, "hdmi_arc") {
+		return fmt.Errorf("hdmi_arc_off_with_tv requires the hdmi_arc feature")
+	}
 	if source != (len(def.Inputs) > 0) {
 		return fmt.Errorf("source feature and explicit TV inputs must be configured together")
 	}
@@ -77,6 +83,9 @@ func compileTelevision(def DeviceDefinition, inv Inventory) (haDevice, error) {
 	}
 	if domain(id) != "media_player" {
 		return d, fmt.Errorf("TV binding requires media_player")
+	}
+	if (contains(def.Features, "power_off_when_unreachable") || contains(def.Features, "hdmi_arc_off_with_tv")) && record.Platform != "webostv" {
+		return d, fmt.Errorf("TV off inference requires an identified webostv entity")
 	}
 	// A powered-off webOS entry may be waiting for its first connection and
 	// have a registry identity without a state. Compile the declared contract;
@@ -112,6 +121,17 @@ func compileTelevision(def DeviceDefinition, inv Inventory) (haDevice, error) {
 		return nil, fmt.Errorf("TV power is %s", e.State)
 	}
 	_ = add(Capability{ID: "power", Label: "電視電源", Kind: "boolean", ValueLabels: map[string]string{"true": "開啟", "false": "關閉"}}, observedPower, "", "", nil, nil)
+	inferPowerOff := func(e Entity) (any, bool) {
+		// Explicitly approved policy: only a diagnosed connection failure can
+		// infer off. Missing/unknown state, auth and transport errors cannot.
+		if contains(def.Features, "power_off_when_unreachable") && (e.State == "off" || e.State == "unavailable") && e.SourceError != "" && e.SourceErrorCode == "webos_unreachable" {
+			return false, true
+		}
+		return nil, false
+	}
+	if contains(def.Features, "power_off_when_unreachable") {
+		d.capabilities[0].inferUnavailable = inferPowerOff
+	}
 	action := func(domain, service, field string, transform func(any) any) func(Entity, any) (Action, error) {
 		return func(e Entity, v any) (Action, error) {
 			data := map[string]any{}
@@ -129,7 +149,7 @@ func compileTelevision(def DeviceDefinition, inv Inventory) (haDevice, error) {
 		return d, err
 	}
 	for _, feature := range def.Features {
-		if feature == "volume_set" {
+		if feature == "volume_set" || feature == "power_off_when_unreachable" || feature == "hdmi_arc_off_with_tv" {
 			continue
 		}
 		var spec Capability
@@ -256,6 +276,14 @@ func compileTelevision(def DeviceDefinition, inv Inventory) (haDevice, error) {
 		}
 		if err = add(spec, read, domain, service, write, allowed); err != nil {
 			return d, err
+		}
+		if feature == "hdmi_arc" && contains(def.Features, "hdmi_arc_off_with_tv") {
+			d.capabilities[len(d.capabilities)-1].inferUnavailable = func(e Entity) (any, bool) {
+				if e.State == "off" && e.SourceError == "" {
+					return false, true
+				}
+				return inferPowerOff(e)
+			}
 		}
 	}
 	return compileServices(d, inv)
