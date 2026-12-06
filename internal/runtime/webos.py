@@ -4,11 +4,44 @@ Provider credentials live beside HA storage, never in the Device definition.
 Only explicitly configured TVs are allowed; both SSAP sockets use pinned TLS.
 """
 import asyncio
+from datetime import datetime, timezone
 import json
 from urllib.parse import urlsplit
 
 
-def install(config_path):
+def connection_failure(error):
+    """Classify actual connect errors without exposing registration payloads."""
+    import aiohttp
+    import aiowebostv
+
+    cause = error.__cause__
+    unreachable = type(error) is aiowebostv.WebOsTvConnectionError and (
+        isinstance(cause, TimeoutError)
+        or isinstance(cause, aiohttp.ClientConnectorError)
+        and not isinstance(cause, aiohttp.ClientSSLError)
+    )
+    message = f'webOS connection failed: {type(error).__name__}'
+    if cause is not None:
+        message += f' ({type(cause).__name__})'
+    # The pinned socket wrapper's message contains host/error type only.
+    if type(error) is aiowebostv.WebOsTvConnectionError and isinstance(cause, (TimeoutError, aiohttp.ClientError)):
+        message += f': {error}'
+    return {'source_error': message,
+            'source_error_code': 'webos_unreachable' if unreachable else 'webos_connection_error'}
+
+
+def serialize_connection(data, player):
+    """Keep HA's raw state and attach the latest real connection result."""
+    from homeassistant.config_entries import ConfigEntryState
+
+    coordinator = player.coordinator
+    client = coordinator.client
+    if coordinator.config_entry.state is not ConfigEntryState.LOADED or not client.source_failure:
+        return data
+    return {**data, **client.source_failure, 'last_updated': client.source_failure_at}
+
+
+def install(config_path, report_connection=None):
     import aiohttp
     import aiowebostv
     from aiowebostv.webos_client import MAIN_WS_MAX_MSG_SIZE
@@ -33,6 +66,26 @@ def install(config_path):
             # Reuse a previously authorized key during HA's normal user flow.
             # Invalid/revoked keys fail pairing; no fresh prompt or alternate key.
             super().__init__(host, client_key=authorized_key if client_key is None else client_key, **kwargs)
+            self.source_failure = None
+            self.source_failure_at = None
+
+        async def connect(self):
+            previous_failure = self.source_failure
+            try:
+                result = await super().connect()
+            except Exception as error:
+                self.source_failure = connection_failure(error)
+                self.source_failure_at = datetime.now(timezone.utc).isoformat()
+                raise
+            else:
+                self.source_failure = None
+                self.source_failure_at = None
+                return result
+            finally:
+                if report_connection is not None and (self.source_failure or previous_failure):
+                    # Report after the coordinator handles this same result.
+                    # This follows its existing polls; it never retries a request.
+                    asyncio.get_running_loop().call_soon(report_connection, self.host)
 
         async def _ws_connect(self, uri, max_msg_size):
             address = urlsplit(uri)

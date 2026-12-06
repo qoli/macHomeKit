@@ -104,8 +104,16 @@ async def main():
 
     config_dir = Path(args.config)
     config_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    from webos import install as install_webos
-    install_webos(config_dir / 'webostv.json')
+    from webos import install as install_webos, serialize_connection
+    webos_reporter = None
+
+    def report_webos_connection(host):
+        if webos_reporter is not None:
+            webos_reporter(host)
+
+    install_webos(config_dir / 'webostv.json', report_webos_connection)
+    from homeassistant.components.media_player import DATA_COMPONENT as MEDIA_COMPONENT
+    from homeassistant.components.webostv.media_player import LgWebOSMediaPlayerEntity
     hass = core.HomeAssistant(str(config_dir))
     loader.async_setup(hass)
     config = {
@@ -179,7 +187,22 @@ async def main():
     def entity(state):
         component = hass.data.get(LIGHT_COMPONENT) if state.domain == 'light' else None
         light = component.get_entity(state.entity_id) if component else None
-        return serialize_entity(state, light)
+        data = serialize_entity(state, light)
+        if state.domain == 'media_player':
+            component = hass.data.get(MEDIA_COMPONENT)
+            player = component.get_entity(state.entity_id) if component else None
+            if isinstance(player, LgWebOSMediaPlayerEntity):
+                data = serialize_connection(data, player)
+        return data
+
+    def webos_reporter(host):
+        component = hass.data.get(MEDIA_COMPONENT)
+        if component is None:
+            return
+        for state in hass.states.async_all('media_player'):
+            player = component.get_entity(state.entity_id)
+            if isinstance(player, LgWebOSMediaPlayerEntity) and player.coordinator.client.host == host:
+                emit({'event': 'state', 'entity_id': state.entity_id, 'state': entity(state)})
 
     light_report_listeners = {}
 
