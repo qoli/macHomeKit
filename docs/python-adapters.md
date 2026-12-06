@@ -253,16 +253,17 @@ write-response property. A request alone does not become the displayed state.
 The [`env/adapters/pc-power`](../env/adapters/pc-power/adapter.py) package is a
 real Windows PC adapter, still in use and also published as an example. It uses
 WOL and identity-checked SSH through AsyncSSH. Under its explicitly approved policy,
-successful SSH shutdown infers off; read failures retain the preceding state,
-and WOL waits for a real SSH on reading before changing the value. The retained
-state is private, bound to the physical MAC and preserved across worker/revision
-restarts. With no previous state, it remains unknown; network failure alone
-never infers off. This keeps an established Home switch operable while offline.
+successful SSH reads observe on; connection failures and timeouts infer off with
+the original error and a fresh timestamp. Successful SSH shutdown also infers
+off. WOL waits for a real SSH on reading before changing the value. Startup
+waits for a fresh query; no preceding or persisted power value is reused.
+Malformed replies remain unknown; authorization, host-key, identity and remote
+command errors remain explicit failures. This policy applies only to this PC.
 Its private configuration contains host, SSH port/user/password, pinned
 known_hosts path, expected hostname, physical MAC, broadcast/WOL settings and
-explicit poll/connection/command timing, plus `state_file` under a private data
-directory. It sends shutdown once and preserves
-authorization, host-key, identity and shutdown errors.
+explicit poll/connection/command timing. Legacy `state_file` configuration and
+files are no longer read or written. It sends shutdown once without replaying
+failed commands.
 
 Automated acceptance covers an independently installed dependency, a real Python
 process controlling a local HTTP fixture, non-optimistic writes, ordered events,

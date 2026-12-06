@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -129,5 +130,87 @@ func TestTelevisionInputAllowlistDoesNotExposeOtherHAForegroundSources(t *testin
 	v, _ := s.Capability("source")
 	if !v.Available || !v.CanWrite || v.Value != "YouTube" || len(v.Options) != 1 || v.Options[0] != "PC" {
 		t.Fatal("unpublished foreground app broke HDMI selection or became a command option")
+	}
+}
+
+func TestTelevisionHDMIARCSwitchUsesObservedOutput(t *testing.T) {
+	b, d := televisionFixture()
+	d.Devices[0].Features = append(d.Devices[0].Features, "hdmi_arc")
+	b.inventory.Services["webostv"] = append(b.inventory.Services["webostv"], "select_sound_output")
+	b.inventory.Entities[0].Attributes["sound_output"] = "external_arc"
+	r, set := activated(t, b, d)
+	read := func() Value {
+		s, _ := set.Get("lg")
+		v, ok := s.Capability("hdmi_arc")
+		if !ok {
+			t.Fatal("missing HDMI ARC switch")
+		}
+		return v
+	}
+	if v := read(); !v.Available || !v.CanWrite || v.Kind != "boolean" || v.Value != true || len(b.actions) != 0 {
+		t.Fatalf("invalid initial observation: %+v", v)
+	}
+	for _, on := range []bool{false, true} {
+		if _, err := set.Execute(context.Background(), "lg", Command{"hdmi_arc", on}); err != nil {
+			t.Fatal(err)
+		}
+		if read().Value != true {
+			t.Fatal("command acknowledgement changed the observed output")
+		}
+	}
+	for i, output := range []string{"tv_speaker", "external_arc"} {
+		a := b.actions[i]
+		if a.Domain != "webostv" || a.Service != "select_sound_output" || a.Target["entity_id"] != "media_player.lg" || a.Data["sound_output"] != output || len(a.Data) != 1 {
+			t.Fatalf("incorrect audio output command: %+v", a)
+		}
+	}
+	e := b.inventory.Entities[0]
+	for _, output := range []string{"tv_speaker", "external_optical", "headphone", "external_arc"} {
+		e.Attributes["sound_output"] = output
+		r.Update(e)
+		if v := read(); !v.Available || !v.CanWrite || v.Value != (output == "external_arc") {
+			t.Fatalf("output %s: %+v", output, v)
+		}
+	}
+	for _, output := range []any{nil, "", "unknown", "unavailable", false} {
+		e.Attributes["sound_output"] = output
+		r.Update(e)
+		if v := read(); v.Available || v.Value != nil || v.Error == "" {
+			t.Fatalf("missing output fabricated off: %+v", v)
+		}
+	}
+	e.Attributes["sound_output"] = "external_arc"
+	for _, state := range []string{"off", "unavailable", "unknown"} {
+		e.State = state
+		r.Update(e)
+		if v := read(); v.Available || v.CanWrite || v.Value != nil {
+			t.Fatalf("offline output retained a value/control: %+v", v)
+		}
+		_, err := set.Execute(context.Background(), "lg", Command{"hdmi_arc", false})
+		code(t, err, "source_unavailable")
+	}
+	if len(b.actions) != 2 {
+		t.Fatal("offline audio command reached HA")
+	}
+}
+
+func TestTelevisionHDMIARCRequiresWebOSActionAndExplicitFeature(t *testing.T) {
+	b, d := televisionFixture()
+	b.inventory.Entities[0].Attributes["sound_output"] = "external_arc"
+	r, set := activated(t, b, d)
+	s, _ := set.Get("lg")
+	if _, ok := s.Capability("hdmi_arc"); ok {
+		t.Fatal("undeclared audio control was exposed")
+	}
+	d.Devices[0].Features = append(d.Devices[0].Features, "hdmi_arc")
+	if _, err := r.Prepare(context.Background(), d); err == nil || !strings.Contains(err.Error(), "webostv.select_sound_output is not registered") {
+		t.Fatal("missing sound output action accepted or obscured", err)
+	}
+	b.inventory.Services["webostv"] = append(b.inventory.Services["webostv"], "select_sound_output")
+	b.inventory.Registry.Entities[0].Platform = "other_tv"
+	d.Devices[0].Bindings["media_player"] = Binding{EntityRef: EntityRef{RegistryID: "lg-reg"}}
+	d.Devices[0].Features = []string{"source", "hdmi_arc"}
+	if _, err := r.Prepare(context.Background(), d); err == nil || !strings.Contains(err.Error(), "hdmi_arc requires an identified webostv entity") {
+		t.Fatal("webOS sound output action bound to another provider or obscured", err)
 	}
 }

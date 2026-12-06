@@ -152,3 +152,60 @@ func TestTelevisionInputIdentityAndActionWrites(t *testing.T) {
 		t.Fatal("primary service changed")
 	}
 }
+
+func TestTelevisionHDMIARCAddsObservedSwitchWithoutChangingExistingIIDs(t *testing.T) {
+	p := &fakeProtocol{snapshot: devices.Snapshot{ID: "lg", Name: "LG C3", Profile: "television.v1", Capabilities: []devices.Value{
+		{Capability: devices.Capability{ID: "power", Kind: "boolean"}, Available: true, Value: true},
+		{Capability: devices.Capability{ID: "power_off", Kind: "action", Writable: true}, Available: true, CanWrite: true},
+	}}}
+	_, services, _, err := buildAccessory(p, p.snapshot, "lg-stable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]uint64{}
+	assignIIDs(services, ids)
+	before := map[string]uint64{}
+	for k, v := range ids {
+		before[k] = v
+	}
+	p.snapshot.Capabilities = append(p.snapshot.Capabilities, devices.Value{Capability: devices.Capability{ID: "hdmi_arc", Label: "HDMI ARC", Kind: "boolean", Writable: true}, Available: true, CanWrite: true, Value: true})
+	a, services, bindings, err := buildAccessory(p, p.snapshot, "lg-stable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignIIDs(services, ids)
+	for k, v := range before {
+		if ids[k] != v {
+			t.Fatalf("existing IID changed: %s", k)
+		}
+	}
+	var on *characteristic.C
+	for _, b := range bindings {
+		if b.capability == "hdmi_arc" {
+			on = b.characteristic
+		}
+	}
+	if on == nil || a.Type != accessory.TypeTelevision || len(a.Ss) != 3 || a.Ss[2].Type != service.TypeSwitch || on.Type != characteristic.TypeOn || !on.IsWritable() || len(p.commands) != 0 {
+		t.Fatal("HDMI ARC is not a native switch on the existing TV")
+	}
+	request := httptest.NewRequest("PUT", "/characteristics", nil)
+	for _, want := range []bool{false, true} {
+		if _, status := on.SetValueRequestFunc(want, request); status != 0 {
+			t.Fatal("audio switch command rejected")
+		}
+		if got := p.commands[len(p.commands)-1]; got.Capability != "hdmi_arc" || got.Value != want {
+			t.Fatalf("incorrect audio command: %+v", got)
+		}
+		if v, status := on.ValueRequest(nil); status != 0 || v != true || on.Value() != true {
+			t.Fatal("accepted command became an audio observation")
+		}
+	}
+	p.snapshot.Capabilities[2].Value = false
+	if v, status := on.ValueRequest(nil); status != 0 || v != false {
+		t.Fatal("non-ARC observation was not reflected")
+	}
+	p.snapshot.Capabilities[2].Available = false
+	if _, status := on.ValueRequest(nil); status == 0 {
+		t.Fatal("unavailable output became off")
+	}
+}

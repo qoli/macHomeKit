@@ -404,7 +404,8 @@
                           "source",
                           "remote",
                           "wake",
-                          "volume_set"
+                          "volume_set",
+                          "hdmi_arc"
                         ]
                       }
                     },

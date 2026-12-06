@@ -98,7 +98,7 @@ func Serve(ctx context.Context, dir string) error {
 			respond(w, v, e)
 		})
 	}
-	for _, method := range []string{"flow.start", "flow.configure", "flow.abort", "entry.reload", "action"} {
+	for _, method := range []string{"flow.start", "flow.configure", "flow.abort", "options.start", "options.configure", "options.abort", "entry.reload", "action"} {
 		mux.HandleFunc("POST /api/"+method, func(w http.ResponseWriter, r *http.Request) {
 			var p map[string]any
 			if e := json.NewDecoder(r.Body).Decode(&p); e != nil {

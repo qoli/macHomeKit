@@ -1,18 +1,15 @@
 """PC power through WOL and authenticated, identity-checked Windows SSH.
 
-Successful SSH shutdown infers off under the user's approved policy. Read
-failures retain the preceding state; WOL waits for a real SSH on observation.
+Successful SSH reads observe on; unreachable SSH infers off under the user's
+approved policy. WOL waits for a real SSH on observation, never a cached value.
 """
 import asyncio
 import base64
 import json
-import os
-from pathlib import Path
 import socket
-import tempfile
 
 import asyncssh
-from mac_homekit import Adapter as BaseAdapter, timestamp
+from mac_homekit import Adapter as BaseAdapter
 
 
 def ps_literal(value):
@@ -21,7 +18,6 @@ def ps_literal(value):
 
 class Adapter(BaseAdapter):
     def __init__(self):
-        self.last = None
         self.generation = 0
         self.command_in_progress = False
 
@@ -41,43 +37,8 @@ class Adapter(BaseAdapter):
                 raise ValueError(key + ' must be positive')
         if not self.config['known_hosts_file']:
             raise ValueError('pinned known_hosts_file is required')
-        self.state_file = Path(self.config['state_file'])
-        self.load_state()
-        self.retain('等待新的 SSH 電源狀態')
+        context.unavailable('power', '等待新的 SSH 電源狀態', can_write=True)
         context.task(self.poll())
-
-    def load_state(self):
-        if not self.state_file.exists():
-            return
-        state = json.loads(self.state_file.read_text())
-        if (state['schema_version'] != 1 or state['device_key'] != self.mac.hex()
-                or not isinstance(state['value'], bool)):
-            raise ValueError('persisted PC power state does not match the physical device')
-        self.last = state
-
-    def remember(self, value, basis):
-        state = {'schema_version': 1, 'device_key': self.mac.hex(), 'value': value,
-                 'basis': basis, 'updated_at': timestamp()}
-        self.state_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode='w', dir=self.state_file.parent, delete=False) as f:
-            temporary = Path(f.name)
-            try:
-                json.dump(state, f)
-                f.close()
-                os.replace(temporary, self.state_file)
-            finally:
-                temporary.unlink(missing_ok=True)
-        self.last = state
-        if basis == 'ssh':
-            self.context.observe('power', value, observed_at=state['updated_at'])
-        else:
-            self.context.infer('power', value, observed_at=state['updated_at'])
-
-    def retain(self, reason):
-        if self.last is None:
-            self.context.unavailable('power', reason, can_write=True)
-        else:
-            self.context.infer('power', self.last['value'], observed_at=self.last['updated_at'], reason=reason)
 
     def identity_guard(self):
         hostname = ps_literal(self.config['expected_hostname'])
@@ -110,13 +71,15 @@ if (-not (Get-NetAdapter -Physical | Where-Object {{ $_.MacAddress -ieq {mac} }}
                 raise ValueError('authenticated PC identity mismatch')
         except (asyncssh.PermissionDenied, asyncssh.HostKeyNotVerifiable):
             raise
-        except (OSError, TimeoutError, asyncssh.ConnectionLost, asyncssh.DisconnectError,
-                json.JSONDecodeError) as error:
+        except (OSError, TimeoutError, asyncssh.ConnectionLost, asyncssh.DisconnectError) as error:
             if generation == self.generation:
-                self.retain(f'未取得新的 PC 電源狀態：{type(error).__name__}: {error}')
+                self.context.infer('power', False, reason=f'SSH 無法連線，推導 PC 已關閉：{type(error).__name__}: {error}')
+        except json.JSONDecodeError as error:
+            if generation == self.generation:
+                self.context.unavailable('power', f'PC SSH 回覆格式錯誤：{type(error).__name__}: {error}', can_write=True)
         else:
             if generation == self.generation:
-                self.remember(True, 'ssh')
+                self.context.observe('power', True)
 
     async def poll(self):
         while True:
@@ -141,6 +104,6 @@ if (-not (Get-NetAdapter -Physical | Where-Object {{ $_.MacAddress -ieq {mac} }}
             self.command_in_progress = True
             try:
                 await self.run("& \"$env:SystemRoot\\System32\\shutdown.exe\" /s /t 0\nif ($LASTEXITCODE -ne 0) { throw \"shutdown.exe exit code $LASTEXITCODE\" }")
-                self.remember(False, 'ssh_shutdown')
+                self.context.infer('power', False)
             finally:
                 self.command_in_progress = False

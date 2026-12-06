@@ -150,5 +150,14 @@ func buildTelevision(protocol devices.Protocol, snapshot devices.Snapshot, info 
 		tv.Linked = append(tv.Linked, speaker.S)
 		ss = append(ss, namedService{"speaker", speaker.S})
 	}
+	if _, ok := snapshot.Capability("hdmi_arc"); ok {
+		s := service.NewSwitch()
+		name := characteristic.NewName()
+		name.SetValue("HDMI ARC")
+		s.AddC(name.C)
+		bind(s.On.C, "hdmi_arc", identity, identity)
+		a.AddS(s.S)
+		ss = append(ss, namedService{"hdmi_arc", s.S})
+	}
 	return a, ss, nil
 }

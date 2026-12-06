@@ -285,6 +285,8 @@ func nativeProfileRoles(d DeviceDefinition) map[string]nativeRole {
 				m["volume"] = numberRole("%", true, ptr(0), ptr(100))
 			case "mute":
 				m["mute"] = nrole("boolean", true)
+			case "hdmi_arc":
+				m["hdmi_arc"] = nrole("boolean", true)
 			case "volume_step":
 				m["volume_step"] = nrole("enum_action", true)
 			case "source":

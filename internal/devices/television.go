@@ -2,7 +2,7 @@ package devices
 
 import "fmt"
 
-var televisionFeatures = map[string]bool{"volume": true, "volume_set": true, "mute": true, "volume_step": true, "source": true, "remote": true, "wake": true}
+var televisionFeatures = map[string]bool{"volume": true, "volume_set": true, "mute": true, "volume_step": true, "source": true, "remote": true, "wake": true, "hdmi_arc": true}
 
 // Values from the pinned HA MediaPlayerEntityFeature. Commands recheck the
 // current feature flags, because changing a TV's audio output changes support.
@@ -203,6 +203,28 @@ func compileTelevision(def DeviceDefinition, inv Inventory) (haDevice, error) {
 				}
 				return action(domain, service, "source", nil)(e, v)
 			}
+		case "hdmi_arc":
+			if record.Platform != "webostv" {
+				return d, fmt.Errorf("hdmi_arc requires an identified webostv entity")
+			}
+			spec = Capability{ID: "hdmi_arc", Label: "HDMI ARC", Kind: "boolean", Writable: true, ValueLabels: map[string]string{"true": "HDMI ARC", "false": "未使用 HDMI ARC"}}
+			read = func(e Entity) (any, error) {
+				if !tvOn(e) {
+					return nil, fmt.Errorf("TV is off")
+				}
+				output, ok := e.Attributes["sound_output"].(string)
+				if !ok || output == "" || output == "unknown" || output == "unavailable" {
+					return nil, fmt.Errorf("TV sound output is unavailable")
+				}
+				return output == "external_arc", nil
+			}
+			domain, service = "webostv", "select_sound_output"
+			write = action(domain, service, "sound_output", func(v any) any {
+				if v.(bool) {
+					return "external_arc"
+				}
+				return "tv_speaker"
+			})
 		case "remote":
 			if record.Platform != "webostv" {
 				return d, fmt.Errorf("remote requires an identified webostv entity")

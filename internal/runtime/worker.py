@@ -34,6 +34,53 @@ def registry_device(device, child_type):
         data.update(manufacturer=device.manufacturer, model=device.model)
     return data
 
+def serialize_entity(state, light=None):
+    """Keep an off light's reported settings, which HA hides in state attributes."""
+    data = dict(state.as_dict())
+    if state.domain != 'light' or state.state != 'off' or light is None:
+        return data
+    if not light.available or light.is_on is not False:
+        return data
+    attributes = dict(data['attributes'])
+    mode = light.color_mode
+    attributes['color_mode'] = mode
+    if 'brightness' in attributes:
+        attributes['brightness'] = light.brightness
+    if 'color_temp_kelvin' in attributes and mode == 'color_temp':
+        attributes['color_temp_kelvin'] = light.color_temp_kelvin
+    if mode is not None:
+        # Use the pinned HA conversion used by LightEntity for an on light.
+        # None remains missing; no cache, command value or default is substituted.
+        attributes.update(light._light_internal_convert_color(mode))
+    data['attributes'] = attributes
+    data['last_updated'] = state.last_reported.isoformat()
+    return data
+
+def flow_metadata(result):
+    """Expose flow progress without configuration data or options values."""
+    data = {k: v for k, v in result.items() if k not in ('result', 'data', 'context', 'data_schema')}
+    entry = result.get('result')
+    # Config flows return a ConfigEntry; options flows return an options dict.
+    if entry is not None and not isinstance(entry, dict):
+        data['entry_id'] = entry.entry_id
+        data['entry_state'] = str(entry.state)
+        data['entry_reason'] = entry.reason
+    return data
+
+
+async def options_flow(hass, method, params):
+    """Use the existing entry's upstream options manager, without reauthorization."""
+    manager = hass.config_entries.options
+    if method == 'options.start':
+        return await manager.async_init(params['entry_id'])
+    if method == 'options.configure':
+        return await manager.async_configure(params['flow_id'], params.get('data'))
+    if method == 'options.abort':
+        manager.async_abort(params['flow_id'])
+        return {'aborted': True}
+    raise ValueError(f'Unknown options method: {method}')
+
+
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True)
@@ -45,6 +92,8 @@ async def main():
     from homeassistant import bootstrap, config_entries, core, loader
     from homeassistant.const import EVENT_STATE_CHANGED, __version__
     from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.event import async_track_state_report_event
+    from homeassistant.components.light import DATA_COMPONENT as LIGHT_COMPONENT
     from homeassistant.setup import async_setup_component
     from homeassistant.components import zeroconf, ssdp
     from homeassistant.components.http.config import (
@@ -128,17 +177,38 @@ async def main():
         loop.add_signal_handler(sig, stop.set)
 
     def entity(state):
-        return state.as_dict()
+        component = hass.data.get(LIGHT_COMPONENT) if state.domain == 'light' else None
+        light = component.get_entity(state.entity_id) if component else None
+        return serialize_entity(state, light)
+
+    light_report_listeners = {}
+
+    @core.callback
+    def light_reported(event):
+        state = event.data['new_state']
+        if state.state == 'off':
+            emit({'event': 'state', 'entity_id': state.entity_id, 'state': entity(state)})
+
+    def watch_light(entity_id):
+        if entity_id.startswith('light.') and entity_id not in light_report_listeners:
+            light_report_listeners[entity_id] = async_track_state_report_event(hass, entity_id, light_reported)
 
     @core.callback
     def changed(event):
         state = event.data.get('new_state')
+        if state is not None:
+            watch_light(state.entity_id)
+        elif cancel := light_report_listeners.pop(event.data['entity_id'], None):
+            cancel()
         emit({'event': 'state', 'entity_id': event.data['entity_id'],
               'state': entity(state) if state else None})
     hass.bus.async_listen(EVENT_STATE_CHANGED, changed)
+    # Off-state property reports can leave HA's hidden state attributes unchanged.
+    for state in hass.states.async_all('light'):
+        watch_light(state.entity_id)
 
-    def flow_result(result):
-        data = {k: v for k, v in result.items() if k not in ('result', 'data', 'context', 'data_schema')}
+    def flow_result(result, *, options=False):
+        data = flow_metadata(result)
         schema = result.get('data_schema')
         if schema is not None:
             # Existing community integrations may still use voluptuous schemas.
@@ -155,17 +225,16 @@ async def main():
                 data['data_schema'] = convert(schema, custom_serializer=legacy_serializer)
             else:
                 raise TypeError(f'Unsupported configuration schema: {type(schema).__name__}')
-        if result.get('result') is not None:
-            data['entry_id'] = result['result'].entry_id
-            data['entry_state'] = str(result['result'].state)
-            data['entry_reason'] = result['result'].reason
         domain = result.get('handler')
         if isinstance(domain, (list, tuple)):
             domain = domain[0]
+        if options and domain:
+            entry = hass.config_entries.async_get_entry(domain)
+            domain = entry.domain if entry else None
         integration = loader.async_get_loaded_integration(hass, domain) if domain else None
         translation_path = Path(integration.file_path) / 'translations' / 'zh-Hant.json' if integration else None
         if translation_path is not None and translation_path.exists():
-            translation = json.loads(translation_path.read_text())['config']
+            translation = json.loads(translation_path.read_text()).get('options' if options else 'config', {})
             step = translation.get('step', {}).get(result.get('step_id'), {})
             data['ui'] = {'title': step.get('title'), 'description': step.get('description'),
                           'labels': step.get('data', {}), 'errors': translation.get('error', {})}
@@ -207,6 +276,8 @@ async def main():
         if method == 'flow.abort':
             hass.config_entries.flow.async_abort(params['flow_id'])
             return {'aborted': True}
+        if method in ('options.start', 'options.configure', 'options.abort'):
+            return flow_result(await options_flow(hass, method, params), options=True)
         if method == 'entry.reload':
             return {'reloaded': await hass.config_entries.async_reload(params['entry_id'])}
         if method == 'action':
@@ -238,6 +309,8 @@ async def main():
     reader = asyncio.create_task(read_requests())
     await stop.wait()
     reader.cancel()
+    for cancel in light_report_listeners.values():
+        cancel()
     await hass.async_stop()
 
 if __name__ == '__main__':

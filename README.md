@@ -95,8 +95,9 @@ Intel cryptography wheels are built with private Rust/OpenSSL tools. It does not
 change system Python, Homebrew or global Rust. New installations receive an
 explicitly empty active definition; deploy device sources through validate/apply.
 Original Xiaomi authorization, risk disclosure and consent remain part of its HA
-configuration flow. Agents use `/api/flow.*` and `/api/entries`; the Web page
-contains device controls and HomeKit pairing information.
+configuration flow. Agents use `/api/flow.*`, `/api/options.*` and `/api/entries`;
+options flows update an existing integration's device list using its saved
+authorization. The Web page contains device controls and HomeKit pairing information.
 
 Xiaomi Home has its own license and restrictions; dependency installation does
 not grant broader redistribution or usage rights. Review the pinned
