@@ -1,5 +1,5 @@
-# Household content stays local. Publish the directory guides and the existing
-# reviewed PC adapter only; Git ignore never filters deployment inputs.
+# Household content stays local. Publish directory guides and explicitly
+# reviewed adapter examples; Git ignore never filters deployment inputs.
 /*
 !/.gitignore
 !/README.md
@@ -15,6 +15,14 @@
 !/adapters/pc-power/adapter.py
 !/adapters/pc-power/adapter_test.py
 !/adapters/pc-power/requirements.lock
+!/adapters/hsmart-cloud/
+/adapters/hsmart-cloud/*
+!/adapters/hsmart-cloud/README.md
+!/adapters/hsmart-cloud/adapter.json
+!/adapters/hsmart-cloud/adapter.py
+!/adapters/hsmart-cloud/adapter_test.py
+!/adapters/hsmart-cloud/cloud.py
+!/adapters/hsmart-cloud/requirements.lock
 !/docs/
 /docs/*
 !/docs/README.md

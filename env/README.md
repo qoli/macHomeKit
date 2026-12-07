@@ -26,12 +26,13 @@ Python venvs and the App's installed runtime data.
 
 ## Git publication
 
-[`env/.gitignore`](.gitignore) keeps household content private by default. Only
-these directory guides and the [PC power adapter](adapters/pc-power/adapter.py)
-are published. The PC package is a working public example; its household
-definition and configuration stay private. Other adapters, device JSON, protocol
-notes, credentials and acceptance records remain local unless explicitly
-reviewed for publication.
+[`env/.gitignore`](.gitignore) keeps household content private by default.
+Published sources are these directory guides and the reviewed
+[PC power](adapters/pc-power/adapter.py) and
+[H smart cloud](adapters/hsmart-cloud/README.md) adapter examples. Their household
+definitions, configuration and authorization stay private. Other adapters,
+device JSON, protocol notes, credentials and acceptance records remain local
+unless explicitly reviewed for publication.
 
 Keep private directories/files 0700/0600. Historical repository maintenance and
 investigation artifacts can remain under the ignored `Private/` directory; new

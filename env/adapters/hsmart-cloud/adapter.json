@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "id": "hsmart-cloud",
+  "entrypoint": "adapter.py",
+  "requirements": "requirements.lock",
+  "files": ["adapter.py", "cloud.py", "requirements.lock"]
+}

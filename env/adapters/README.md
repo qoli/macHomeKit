@@ -6,16 +6,25 @@ dependencies. Keep protocol and development notes under `env/docs/`. Follow the
 [Python adapter workflow](../../docs/python-adapters.md) for the manifest, SDK,
 installation and typed device bindings.
 
-[`pc-power`](pc-power/adapter.py) is the existing WOL/SSH adapter, still used by
-this installation and published as an example. Its implementation, manifest and
-dependency lock are unchanged by the directory migration. All other packages in
-this directory stay local by default under [`env/.gitignore`](../.gitignore).
+Reviewed public examples are [`pc-power`](pc-power/adapter.py) for WOL/SSH and
+[`hsmart-cloud`](hsmart-cloud/README.md) for H smart H-Cat cloud power/speed.
+Their configuration, authorization and device bindings remain private. Other
+packages in this directory stay local by default under
+[`env/.gitignore`](../.gitignore).
 
 From the repository root:
 
 ```sh
 go run ./cmd/macHomeKit adapters validate --dir ./env/adapters/pc-power
 python3.14 -m unittest discover -s env/adapters/pc-power -p '*_test.py'
+go run ./cmd/macHomeKit adapters validate --dir ./env/adapters/hsmart-cloud
+```
+
+Run the H smart adapter's offline tests in a Python environment containing its
+hash-locked dependencies:
+
+```sh
+python -m unittest discover -s env/adapters/hsmart-cloud -p '*_test.py'
 ```
 
 Package installation copies the manifest's declared files into the App's

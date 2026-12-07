@@ -18,9 +18,9 @@ The worker loads Xiaomi Home and LG webOS with their required dependencies and
 scoped discovery. This does not implement Supervisor/add-ons or general HACS
 compatibility.
 
-Independent adapters can use device SDKs or signed native helpers. The existing
-[Windows PC WOL/SSH adapter](env/adapters/pc-power/adapter.py) remains in use and
-is published as an example.
+Independent adapters can use device SDKs or signed native helpers. Reviewed
+examples include the [Windows PC WOL/SSH adapter](env/adapters/pc-power/adapter.py)
+and the [H smart H-Cat cloud adapter](env/adapters/hsmart-cloud/README.md).
 
 Coding agents can add device SDKs and scripts through the
 [Python adapter workflow](docs/python-adapters.md). Each adapter revision has
@@ -39,7 +39,7 @@ env/
 ```
 
 `env/.gitignore` keeps household content private by default. Directory guides
-and the existing `env/adapters/pc-power` example are public. Framework code and
+and explicitly reviewed adapter examples are public. Framework code and
 the shared SDK remain under `internal/`; general documentation stays in `docs/`.
 
 ## Device sources
