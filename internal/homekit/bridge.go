@@ -550,42 +550,11 @@ func buildAccessory(protocol devices.Protocol, snapshot devices.Snapshot, serial
 			bind(lock.C, "controls_locked", boolToInt, intToBool)
 		}
 	case "climate.v1":
-		t := accessory.NewThermostat(info)
-		a = t.A
-		t.Thermostat.Primary = true
-		services = []namedService{{"information", a.Info.S}, {"primary", t.Thermostat.S}}
-		bind(t.Thermostat.CurrentTemperature.C, "temperature", identity, nil)
-		bind(t.Thermostat.TargetTemperature.C, "target_temperature", identity, identity)
-		mode, _ := snapshot.Capability("mode")
-		seen := map[int]bool{}
-		for _, option := range mode.Options {
-			v := devices.HVACMode[option]
-			if !seen[v] {
-				t.Thermostat.TargetHeatingCoolingState.ValidVals = append(t.Thermostat.TargetHeatingCoolingState.ValidVals, v)
-				seen[v] = true
-			}
+		var err error
+		a, services, err = buildClimate(protocol, snapshot, info, bind)
+		if err != nil {
+			return nil, nil, nil, err
 		}
-		bind(t.Thermostat.TargetHeatingCoolingState.C, "mode", func(v any) (any, error) {
-			n, ok := devices.HVACMode[fmt.Sprint(v)]
-			if !ok {
-				return nil, fmt.Errorf("unsupported HVAC mode")
-			}
-			return n, nil
-		}, func(v any) (any, error) {
-			for _, option := range mode.Options {
-				if devices.HVACMode[option] == v {
-					return option, nil
-				}
-			}
-			return nil, fmt.Errorf("unsupported HVAC mode")
-		})
-		bind(t.Thermostat.CurrentHeatingCoolingState.C, "activity", func(v any) (any, error) {
-			n, ok := devices.HVACAction[fmt.Sprint(v)]
-			if !ok {
-				return nil, fmt.Errorf("unsupported HVAC activity")
-			}
-			return n, nil
-		}, nil)
 	case "switch.v1":
 		s := accessory.NewSwitch(info)
 		// A command can be accepted before its physical state changes. Require
@@ -616,7 +585,7 @@ func buildAccessory(protocol devices.Protocol, snapshot devices.Snapshot, serial
 		services = append(services, namedService{"temperature", s.S})
 		bind(s.CurrentTemperature.C, "temperature", identity, nil)
 	}
-	if _, ok := snapshot.Capability("humidity"); ok {
+	if _, ok := snapshot.Capability("humidity"); ok && !climateHasDehumidifier(snapshot) {
 		s := service.NewHumiditySensor()
 		a.AddS(s.S)
 		services = append(services, namedService{"humidity", s.S})
