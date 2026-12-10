@@ -309,7 +309,11 @@
                     "features": {
                       "type": "array",
                       "uniqueItems": true,
-                      "items": false
+                      "items": {
+                        "enum": [
+                          "dehumidifier"
+                        ]
+                      }
                     }
                   }
                 }
@@ -431,6 +435,29 @@
                 "items": {
                   "$ref": "#/$defs/service"
                 }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "features": {
+                "contains": {
+                  "const": "dehumidifier"
+                }
+              }
+            },
+            "required": [
+              "features"
+            ]
+          },
+          "then": {
+            "properties": {
+              "bindings": {
+                "required": [
+                  "humidity"
+                ]
               }
             }
           }

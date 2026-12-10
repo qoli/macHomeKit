@@ -62,11 +62,16 @@ func (d Definition) Validate() error {
 		}
 		features := map[string]bool{}
 		for _, feature := range dev.Features {
-			valid := dev.Profile == "fan.v1" && (feature == "speed" || feature == "oscillation") || dev.Profile == "air_purifier.v1" && (feature == "speed" || feature == "automatic") || dev.Profile == "television.v1" && televisionFeatures[feature]
+			valid := dev.Profile == "fan.v1" && (feature == "speed" || feature == "oscillation") || dev.Profile == "air_purifier.v1" && (feature == "speed" || feature == "automatic") || dev.Profile == "climate.v1" && feature == "dehumidifier" || dev.Profile == "television.v1" && televisionFeatures[feature]
 			if !valid || features[feature] {
 				return failure("invalid_definition", "%s: unsupported or duplicate feature %q", dev.ID, feature)
 			}
 			features[feature] = true
+		}
+		if features["dehumidifier"] {
+			if _, ok := dev.Bindings["humidity"]; !ok {
+				return failure("invalid_definition", "%s: dehumidifier requires an observed humidity binding", dev.ID)
+			}
 		}
 		if dev.Source != nil {
 			if err := validatePythonDefinition(dev); err != nil {

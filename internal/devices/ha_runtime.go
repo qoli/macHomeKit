@@ -134,7 +134,7 @@ func (h *haSource) resolve(defs []DeviceDefinition, inv Inventory, fresh bool) (
 	// Persist only resolution metadata. No state, last_updated, current readings,
 	// device registry payload or runtime credentials enter the approved contract.
 	metadata := Inventory{Registry: Registry{Entities: inv.Registry.Entities}, Services: inv.Services}
-	keys := []string{"supported_features", "percentage_step", "temperature_unit", "min_temp", "max_temp", "target_temp_step", "hvac_modes", "unit_of_measurement", "supported_color_modes", "min_color_temp_kelvin", "max_color_temp_kelvin", "options", "event_types"}
+	keys := []string{"supported_features", "percentage_step", "temperature_unit", "min_temp", "max_temp", "target_temp_step", "min_humidity", "max_humidity", "target_humidity_step", "hvac_modes", "unit_of_measurement", "supported_color_modes", "min_color_temp_kelvin", "max_color_temp_kelvin", "options", "event_types"}
 	for _, e := range inv.Entities {
 		attrs := map[string]any{}
 		for _, key := range keys {

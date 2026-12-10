@@ -145,17 +145,26 @@ func compile(def DeviceDefinition, inv Inventory) (haDevice, error) {
 			return device, fmt.Errorf("climate temperature range is missing or invalid")
 		}
 		min, max = celsius(min, unit), celsius(max, unit)
+		dehumidifier := contains(def.Features, "dehumidifier")
+		supportedModes := stringList(main.entity.Attributes["hvac_modes"])
+		if dehumidifier && (!contains(supportedModes, "dry") || !contains(supportedModes, "off")) {
+			return device, fmt.Errorf("dehumidifier requires HA dry and off modes")
+		}
 		var modes []string
-		for _, v := range stringList(main.entity.Attributes["hvac_modes"]) {
-			if _, ok := HVACMode[v]; ok {
+		for _, v := range supportedModes {
+			if _, ok := HVACMode[v]; ok || dehumidifier && v == "dry" {
 				modes = append(modes, v)
 			}
 		}
 		if len(modes) == 0 {
 			return device, fmt.Errorf("no thermostat-compatible HVAC modes")
 		}
-		err = add(Capability{ID: "mode", Label: "模式", Kind: "enum", Writable: true, Options: modes, ValueLabels: map[string]string{"off": "關閉", "heat": "暖氣", "cool": "冷氣", "auto": "自動", "heat_cool": "冷暖自動"}}, id, func(e Entity) (any, error) {
-			if _, ok := HVACMode[e.State]; !ok {
+		modeLabels := map[string]string{"off": "關閉", "heat": "暖氣", "cool": "冷氣", "auto": "自動", "heat_cool": "冷暖自動"}
+		if dehumidifier {
+			modeLabels["dry"] = "除濕"
+		}
+		err = add(Capability{ID: "mode", Label: "模式", Kind: "enum", Writable: true, Options: modes, ValueLabels: modeLabels}, id, func(e Entity) (any, error) {
+			if !contains(modes, e.State) {
 				return nil, fmt.Errorf("HVAC mode %q cannot be represented by climate.v1", e.State)
 			}
 			return e.State, nil
@@ -185,17 +194,41 @@ func compile(def DeviceDefinition, inv Inventory) (haDevice, error) {
 				return device, err
 			}
 		}
-		if err = add(Capability{ID: "activity", Label: "運轉狀態", Kind: "enum", Options: []string{"off", "idle", "heating", "cooling"}, ValueLabels: map[string]string{"off": "關閉", "idle": "待機", "heating": "製熱中", "cooling": "製冷中"}}, id, func(e Entity) (any, error) {
+		activities := []string{"off", "idle", "heating", "cooling"}
+		activityLabels := map[string]string{"off": "關閉", "idle": "待機", "heating": "製熱中", "cooling": "製冷中"}
+		if dehumidifier {
+			activities = append(activities, "drying")
+			activityLabels["drying"] = "除濕中"
+		}
+		if err = add(Capability{ID: "activity", Label: "運轉狀態", Kind: "enum", Options: activities, ValueLabels: activityLabels}, id, func(e Entity) (any, error) {
 			v, ok := e.Attributes["hvac_action"].(string)
 			if !ok {
 				return nil, fmt.Errorf("hvac_action is not available")
 			}
-			if _, ok := HVACAction[v]; !ok {
+			if !contains(activities, v) {
 				return nil, fmt.Errorf("unsupported hvac_action %q", v)
 			}
 			return v, nil
 		}, "", nil); err != nil {
 			return device, err
+		}
+		features := main.registry.SupportedFeatures
+		if raw, ok := main.entity.Attributes["supported_features"].(float64); ok {
+			features = int(raw)
+		}
+		if dehumidifier && features&4 != 0 { // HA ClimateEntityFeature.TARGET_HUMIDITY
+			low, e1 := numeric(main.entity.Attributes["min_humidity"])
+			high, e2 := numeric(main.entity.Attributes["max_humidity"])
+			if e1 != nil || e2 != nil || low < 0 || high > 100 || low > high {
+				return device, fmt.Errorf("climate target humidity range is missing or invalid")
+			}
+			spec := Capability{ID: "target_humidity", Label: "目標濕度", Kind: "number", Writable: true, Unit: "%", Min: ptr(low), Max: ptr(high), Step: ptr(1)} // HA set_humidity uses whole percentages.
+			if step, ok := main.entity.Attributes["target_humidity_step"].(float64); ok {
+				spec.Step = ptr(step)
+			}
+			if err = add(spec, id, attributeNumber("humidity"), id, parameterAction(id, "climate", "set_humidity", "humidity", nil)); err != nil {
+				return device, err
+			}
 		}
 	}
 	for _, role := range []string{"temperature", "humidity", "controls_locked"} {

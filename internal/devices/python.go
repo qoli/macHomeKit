@@ -274,6 +274,9 @@ func nativeProfileRoles(d DeviceDefinition) map[string]nativeRole {
 		m["temperature"] = numberRole("°C", false, nil, nil)
 		m["activity"] = nrole("enum", false)
 		optional("humidity", numberRole("%", false, ptr(0), ptr(100)))
+		if contains(d.Features, "dehumidifier") {
+			optional("target_humidity", numberRole("%", true, ptr(0), ptr(100)))
+		}
 	case "television.v1":
 		m["power"] = nrole("boolean", false)
 		m["power_off"] = nrole("action", true)
@@ -538,15 +541,18 @@ func compilePython(def DeviceDefinition, desc NativeDescription, backend NativeB
 	if def.Profile == "climate.v1" {
 		for _, b := range d.bindings {
 			if b.spec.ID == "mode" {
+				if contains(def.Features, "dehumidifier") && (!contains(b.spec.Options, "dry") || !contains(b.spec.Options, "off")) {
+					return nil, fmt.Errorf("dehumidifier requires dry and off modes")
+				}
 				for _, opt := range b.spec.Options {
-					if _, ok := HVACMode[opt]; !ok {
+					if _, ok := HVACMode[opt]; !ok && !(contains(def.Features, "dehumidifier") && opt == "dry") {
 						return nil, fmt.Errorf("unsupported thermostat mode %q", opt)
 					}
 				}
 			}
 			if b.spec.ID == "activity" {
 				for _, opt := range b.spec.Options {
-					if _, ok := HVACAction[opt]; !ok {
+					if _, ok := HVACAction[opt]; !ok && !(contains(def.Features, "dehumidifier") && opt == "drying") {
 						return nil, fmt.Errorf("unsupported thermostat activity %q", opt)
 					}
 				}
