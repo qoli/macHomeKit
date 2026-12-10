@@ -53,6 +53,7 @@ type Bridge struct {
 	published           []string
 	standalone          string
 	port                int
+	writes              []*writeDebouncer
 	OnChange            func()
 	databaseReads       int
 	databaseReadAt      string
@@ -126,6 +127,13 @@ func (b *Bridge) Status() map[string]any {
 	status["database_reads"] = b.databaseReads
 	status["database_read_at"] = b.databaseReadAt
 	status["database_accessories"] = b.databaseAccessories
+	var commandErrors []map[string]string
+	for _, d := range b.writes {
+		if failure := d.commandError(); failure != nil {
+			commandErrors = append(commandErrors, failure)
+		}
+	}
+	status["command_errors"] = commandErrors
 	if err != nil {
 		status["error"] = err.Error()
 	}
@@ -142,6 +150,9 @@ type bound struct {
 	characteristic       *characteristic.C
 	convert              func(any) (any, error)
 	event                bool
+	debouncer            *writeDebouncer
+	validateWrite        func(any) error
+	write                func(any, *http.Request) error
 }
 type namedService struct {
 	key   string
@@ -178,7 +189,6 @@ func (b *Bridge) Start(set *devices.Set) error {
 		port = 51826
 	}
 	s.Addr = fmt.Sprintf(":%d", port)
-	installObservedWrites(s, append([]*accessory.A{p.root}, p.accessories...), p.bindings)
 	b.databaseReads = 0
 	b.databaseReadAt = ""
 	b.databaseAccessories = 0
@@ -207,6 +217,7 @@ func (b *Bridge) Start(set *devices.Set) error {
 		return err
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
+	b.writes = installObservedWrites(runCtx, s, append([]*accessory.A{p.root}, p.accessories...), p.bindings)
 	b.cancel = cancel
 	b.server = s
 	b.done = make(chan struct{})
@@ -425,6 +436,7 @@ func buildAccessory(protocol devices.Protocol, snapshot devices.Snapshot, serial
 	var a *accessory.A
 	var services []namedService
 	var bindings []bound
+	debouncers := map[string]*writeDebouncer{}
 	bind := func(c *characteristic.C, capability string, to, from func(any) (any, error)) {
 		if c.Format == characteristic.FormatInt32 {
 			c.Format = formatSignedInt
@@ -442,10 +454,42 @@ func buildAccessory(protocol devices.Protocol, snapshot devices.Snapshot, serial
 			}
 		}
 		item := bound{deviceID: snapshot.ID, capability: capability, characteristic: c, convert: to}
+		if from != nil && meta.Kind == "number" {
+			item.debouncer = debouncers[capability]
+			if item.debouncer == nil {
+				item.debouncer = &writeDebouncer{deviceID: snapshot.ID, capability: capability}
+				debouncers[capability] = item.debouncer
+			}
+			item.validateWrite = func(value any) error {
+				normalized, err := from(value)
+				if err != nil {
+					return err
+				}
+				return devices.ValidateValue(meta.Capability, normalized)
+			}
+			item.write = func(value any, request *http.Request) error {
+				normalized, err := from(value)
+				if err == nil {
+					_, err = protocol.Execute(request.Context(), snapshot.ID, devices.Command{Capability: capability, Value: normalized})
+				}
+				if err != nil {
+					log.Printf("HomeKit command %s/%s failed: %v", snapshot.ID, capability, err)
+					return err
+				}
+				log.Printf("HomeKit command accepted device=%s capability=%s value=%v client=%s", snapshot.ID, capability, normalized, request.RemoteAddr)
+				return nil
+			}
+		}
 		bindings = append(bindings, item)
 		c.ValueRequestFunc = func(_ *http.Request) (any, int) { return readCharacteristic(protocol, item) }
 		if from != nil {
 			c.SetValueRequestFunc = func(value any, request *http.Request) (any, int) {
+				if item.write != nil {
+					if err := item.write(value, request); err != nil {
+						return nil, -70402
+					}
+					return nil, 0
+				}
 				normalized, err := from(value)
 				// Turning an enum option off cannot unset a selection. Action
 				// switches similarly have no persistent on/off state.

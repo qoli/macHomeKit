@@ -12,6 +12,15 @@ features are not rendered. Waiting button events, unavailable readings and
 approved inferred values are distinct; original source errors remain available
 in each card's state details.
 
+Apple Home numeric settings (humidity, temperature, brightness, speed and volume)
+wait for three seconds without another write to the same device/capability, then
+send only the final value. Every new value restarts the countdown, including the
+first write. HomeKit acknowledges scheduling immediately; dispatch/acceptance and
+failure logs report the later backend result. Deferred failures also appear in
+HomeKit status `command_errors`. Switches, modes, button actions and the Web
+command API remain immediate. Only source observations update displayed state;
+stopping HomeKit publication cancels pending writes.
+
 Supported profiles include `air_purifier.v1` (Python), `fan.v1`, `climate.v1`, `switch.v1`, `television.v1`
 and composed `accessory.v1` services for lights, outlets, sensors and buttons.
 Climate devices can explicitly enable `dehumidifier` to retain the thermostat

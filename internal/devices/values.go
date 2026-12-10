@@ -28,7 +28,10 @@ func numeric(value any) (float64, error) {
 	}
 	return n, nil
 }
-func checkValue(c Capability, value any) error {
+
+// ValidateValue checks the declared type and range before a command is queued
+// or executed. It does not read or control a source.
+func ValidateValue(c Capability, value any) error {
 	switch c.Kind {
 	case "boolean", "action":
 		if _, ok := value.(bool); !ok {

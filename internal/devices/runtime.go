@@ -246,7 +246,7 @@ func (s *Set) Execute(ctx context.Context, id string, c Command) (Receipt, error
 			if !spec.Writable {
 				return Receipt{}, failure("read_only", "%s/%s is read-only", id, c.Capability)
 			}
-			if err := checkValue(spec, c.Value); err != nil {
+			if err := ValidateValue(spec, c.Value); err != nil {
 				return Receipt{}, failure("invalid_value", "%s/%s: %v", id, c.Capability, err)
 			}
 			if err := d.device.Execute(ctx, c); err != nil {

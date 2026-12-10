@@ -225,7 +225,7 @@ func ValidateObservation(spec Capability, observation Observation) error {
 	if (spec.Kind == "action" || spec.Kind == "enum_action") && observation.Value == nil {
 		return nil
 	}
-	return checkValue(spec, observation.Value)
+	return ValidateValue(spec, observation.Value)
 }
 
 type nativeRole struct {

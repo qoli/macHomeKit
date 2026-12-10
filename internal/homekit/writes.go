@@ -1,6 +1,7 @@
 package homekit
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"math"
@@ -24,7 +25,8 @@ type characteristicWrite struct {
 // source observations may change these characteristics. Override PUT through HAP's
 // router extension, retaining its authorization, subscriptions and local
 // characteristics (Identify/display units). No profile uses timed writes.
-func installObservedWrites(server *hap.Server, accessories []*accessory.A, bindings []bound) {
+func installObservedWrites(ctx context.Context, server *hap.Server, accessories []*accessory.A, bindings []bound) []*writeDebouncer {
+	debouncers := installDebouncedWrites(ctx, bindings)
 	chars := map[[2]uint64]*characteristic.C{}
 	observed := map[*characteristic.C]bool{}
 	for _, b := range bindings {
@@ -43,6 +45,7 @@ func installObservedWrites(server *hap.Server, accessories []*accessory.A, bindi
 		Put(string, http.HandlerFunc)
 	})
 	router.Put("/characteristics", observedWriteHandler(server.IsAuthorized, chars, observed))
+	return debouncers
 }
 
 func observedWriteHandler(authorized func(*http.Request) bool, chars map[[2]uint64]*characteristic.C, observed map[*characteristic.C]bool) http.HandlerFunc {
