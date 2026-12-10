@@ -14,6 +14,9 @@ in each card's state details.
 
 Supported profiles include `air_purifier.v1` (Python), `fan.v1`, `climate.v1`, `switch.v1`, `television.v1`
 and composed `accessory.v1` services for lights, outlets, sensors and buttons.
+Climate devices can explicitly enable `dehumidifier` to retain the thermostat
+and add a native dehumidifier control, with observed humidity and a target humidity
+when supported. Both controls select mutually exclusive modes of the same device.
 The worker loads Xiaomi Home and LG webOS with their required dependencies and
 scoped discovery. This does not implement Supervisor/add-ons or general HACS
 compatibility.
