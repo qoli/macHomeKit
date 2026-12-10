@@ -9,6 +9,21 @@ function device(capabilities, fields = {}) {
 const power = {id: 'arbitrary-relay.power', label: '電源', kind: 'boolean',
   writable: true, available: true, can_write: true, value: false};
 
+test('climate dry mode and target humidity render from the shared capabilities', () => {
+  const view = describeDevice(device([
+    {id: 'mode', label: '模式', kind: 'enum', writable: true, can_write: true,
+      available: true, value: 'dry', options: ['cool', 'dry', 'heat', 'off'],
+      value_labels: {dry: '除濕'}},
+    {id: 'target_humidity', label: '目標濕度', kind: 'number', unit: '%',
+      writable: true, can_write: true, available: true, value: 55, min: 30, max: 80, step: 5},
+  ], {profile: 'climate.v1'}));
+  assert.equal(view.rows[0].value, '除濕');
+  assert.deepEqual(view.rows[0].options[1], {value: 'dry', label: '除濕'});
+  assert.equal(view.rows[1].value, '55 %');
+  assert.equal(view.rows[1].inputType, 'range');
+  assert.equal(view.warning, '');
+});
+
 test('exposes exactly the resolved declarations, including arbitrary service IDs', () => {
   const minimal = describeDevice(device([power]));
   assert.deepEqual(minimal.rows.map(row => row.id), [power.id]);
